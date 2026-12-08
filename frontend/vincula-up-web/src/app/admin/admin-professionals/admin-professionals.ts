@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal, TemplateRef, ViewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { catchError, forkJoin, map, of } from 'rxjs';
@@ -20,13 +21,17 @@ import {
 	nombreCompleto,
 } from '../../core/models/admin';
 import { ApiService } from '../../core/services/api.service';
+import { DataRefreshService } from '../../core/services/data-refresh.service';
+import { OperationFeedbackService } from '../../core/services/operation-feedback.service';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatListModule } from '@angular/material/list';
 import { VuAvatar } from '../../shared/avatar/avatar';
 import { VuConfirm } from '../../shared/confirm/confirm';
+import { VU_DIALOG_SIZE } from '../../shared/dialog-size';
 import { VuIcon } from '../../shared/icon/icon';
 import { VuSkeletonList } from '../../shared/skeleton-list/skeleton-list';
+import { AdminUnsavedChanges } from '../admin-unsaved-changes.guard';
 
 /** Modo del modal: sólo consultar, o consultar y editar a la vez. */
 type ModalModo = 'consulta' | 'edicion';
@@ -42,8 +47,10 @@ type ModalModo = 'consulta' | 'edicion';
 	templateUrl: './admin-professionals.html',
 	styleUrl: './admin-professionals.css',
 })
-export class AdminProfessionals {
+export class AdminProfessionals implements AdminUnsavedChanges {
 	private readonly api = inject(ApiService);
+	private readonly dataRefresh = inject(DataRefreshService);
+	private readonly operationFeedback = inject(OperationFeedbackService);
 	private readonly router = inject(Router);
 	private readonly dialog = inject(MatDialog);
 	@ViewChild('professionalDetailDialog') private professionalDetailDialog!: TemplateRef<unknown>;
@@ -74,7 +81,43 @@ export class AdminProfessionals {
 	}
 
 	cancelarAccion(): void {
+		const pendiente = this.confirmacion();
 		this.confirmacion.set(null);
+		pendiente?.cancelar?.();
+	}
+
+	confirmarSalidaPendiente(): boolean | Promise<boolean> {
+		if (this.savingEdit()) {
+			this.aviso.set(avisoError('Esperá a que termine el guardado antes de cambiar de sección.'));
+			return false;
+		}
+		const abierto = this.modal();
+		if (!abierto) return true;
+		if (abierto.modo !== 'edicion' || !this.hayCambiosEnEdicion(abierto.profesional)) {
+			this.cerrarDetalleSinConfirmar();
+			return true;
+		}
+		if (this.confirmacion()) {
+			this.aviso.set(avisoError('Terminá o cancelá la acción pendiente antes de cambiar de sección.'));
+			return false;
+		}
+		return new Promise((resolve) => {
+			this.confirmacion.set({
+				titulo: '¿Salir sin guardar?',
+				mensaje: `La ficha de ${this.nombre(abierto.profesional)} tiene cambios sin guardar.`,
+				detalle: 'Si salís ahora, vas a perder los cambios realizados en el legajo o las especialidades.',
+				confirmar: 'Salir sin guardar',
+				textoCancelar: 'Seguir editando',
+				peligro: true,
+				cancelarPrimario: true,
+				icono: 'pencil',
+				ejecutar: () => {
+					this.cerrarDetalleSinConfirmar();
+					resolve(true);
+				},
+				cancelar: () => resolve(false),
+			});
+		});
 	}
 
 	/** Navega a la pantalla de alta de un nuevo profesional */
@@ -97,29 +140,41 @@ export class AdminProfessionals {
 	 * especialidades, sin distinguir mayúsculas ni acentos. El filtrado es local:
 	 * la pantalla ya carga el padrón completo.
 	 */
+	readonly filtroEstado = signal('TODOS');
+	readonly filtroEspecialidad = signal('TODAS');
+	readonly ordenNombre = signal<'asc' | 'desc'>('asc');
+	readonly estadosDisponibles = computed(() =>
+		[...new Set(this.professionals().map((item) => this.claveEstado(item.estado)))].sort((a, b) => a.localeCompare(b, 'es')),
+	);
 	readonly profesionalesFiltrados = computed(() => {
 		const q = this.consulta();
-		if (!q) {
-			return this.professionals();
-		}
-		return this.professionals().filter((profesional) =>
-			coincideBusqueda(
-				q,
-				this.nombre(profesional),
-				profesional.legajo,
-				this.email(profesional),
-				this.telefono(profesional),
-				especialidadesLabel(profesional.especialidades),
-			),
-		);
+		const estado = this.filtroEstado();
+		const especialidad = this.filtroEspecialidad();
+		const direccion = this.ordenNombre() === 'asc' ? 1 : -1;
+		return this.professionals()
+			.filter((profesional) =>
+				coincideBusqueda(
+					q,
+					this.nombre(profesional),
+					profesional.legajo,
+					this.email(profesional),
+					this.telefono(profesional),
+					especialidadesLabel(profesional.especialidades),
+				),
+			)
+			.filter((profesional) => estado === 'TODOS' || this.claveEstado(profesional.estado) === estado)
+			.filter((profesional) =>
+				especialidad === 'TODAS' || profesional.especialidades?.some((item) => item.id === especialidad),
+			)
+			.sort((a, b) => direccion * this.nombre(a).localeCompare(this.nombre(b), 'es', { sensitivity: 'base' }));
 	});
-
-	hayBusqueda(): boolean {
-		return this.consulta().length > 0;
-	}
 
 	limpiarBusqueda(): void {
 		this.busqueda.set('');
+	}
+
+	private claveEstado(estado: string | null | undefined): string {
+		return estado?.trim().toUpperCase() || 'SIN_ESTADO';
 	}
 
 	// ── Preregistros ──────────────────────────────────────────────────────
@@ -132,6 +187,9 @@ export class AdminProfessionals {
 	constructor() {
 		this.leerAvisoDeAlta();
 		this.cargar();
+		this.dataRefresh.watch(['professionals', 'clients', 'categories'])
+			.pipe(takeUntilDestroyed())
+			.subscribe(() => this.cargar());
 	}
 
 	private leerAvisoDeAlta(): void {
@@ -144,7 +202,6 @@ export class AdminProfessionals {
 	// ── Carga ─────────────────────────────────────────────────────────────
 
 	private cargar(): void {
-		this.loading.set(true);
 		forkJoin({
 			profesionales: this.api.getProfessionals(undefined, true).pipe(
 				map((items) => (items ?? []) as unknown as AdminProfessional[]),
@@ -195,7 +252,8 @@ export class AdminProfessionals {
 			this.detailDialogRef = this.dialog.open(this.professionalDetailDialog, {
 				ariaLabel: 'Detalle del profesional',
 				ariaModal: true,
-				maxWidth: 'min(38rem, calc(100vw - 2rem))',
+				disableClose: true,
+				...VU_DIALOG_SIZE,
 				panelClass: 'vu-details-dialog',
 			});
 			this.detailDialogRef.afterClosed().subscribe(() => {
@@ -206,9 +264,58 @@ export class AdminProfessionals {
 	}
 
 	cerrarDetalle(): void {
+		if (this.savingEdit()) {
+			this.aviso.set(avisoError('Esperá a que termine el guardado para cerrar el detalle.'));
+			return;
+		}
+		const abierto = this.modal();
+		if (abierto?.modo === 'edicion' && this.hayCambiosEnEdicion(abierto.profesional)) {
+			this.confirmarDescarteDeEdicion(abierto.profesional);
+			return;
+		}
+		this.cerrarDetalleSinConfirmar();
+	}
+
+	private cerrarDetalleSinConfirmar(): void {
 		this.detailDialogRef?.close();
 		this.detailDialogRef = undefined;
 		this.modal.set(null);
+	}
+
+	cancelarEdicion(profesional: AdminProfessional): void {
+		if (this.savingEdit()) return;
+		if (this.hayCambiosEnEdicion(profesional)) {
+			this.confirmarDescarteDeEdicion(profesional);
+			return;
+		}
+		this.mostrarDetalle(profesional, 'consulta');
+	}
+
+	private confirmarDescarteDeEdicion(profesional: AdminProfessional): void {
+		if (this.confirmacion()) return;
+		this.confirmacion.set({
+			titulo: 'Descartar los cambios',
+			mensaje: `¿Descartar los cambios de ${this.nombre(profesional)}?`,
+			detalle: 'El legajo y las especialidades volverán a sus valores originales.',
+			confirmar: 'Descartar cambios',
+			textoCancelar: 'Seguir editando',
+			peligro: true,
+			cancelarPrimario: true,
+			icono: 'pencil',
+			ejecutar: () => this.mostrarDetalle(profesional, 'consulta'),
+		});
+	}
+
+	private mostrarDetalle(profesional: AdminProfessional, modo: ModalModo): void {
+		this.abrirDetalle(profesional, modo);
+	}
+
+	private hayCambiosEnEdicion(profesional: AdminProfessional): boolean {
+		const idsOriginales = (profesional.especialidades ?? []).map((item) => item.id).sort();
+		const idsActuales = [...this.editForm.especialidadIds].sort();
+		return (profesional.legajo ?? '') !== this.editForm.legajo ||
+			idsOriginales.length !== idsActuales.length ||
+			idsOriginales.some((id, index) => id !== idsActuales[index]);
 	}
 
 	toggleEditSpecialty(id: string): void {
@@ -268,11 +375,15 @@ export class AdminProfessionals {
 		// ms-profesionales sólo administra legajo y especialidades: los datos
 		// personales viven en ms-usuarios y no se editan desde este panel.
 		this.savingEdit.set(true);
-		this.api.updateProfessional(profesional.id, {
+		this.operationFeedback.track(
+			'Guardando los cambios del profesional…',
+			this.api.updateProfessional(profesional.id, {
 			usuarioId: profesional.usuarioId,
 			legajo,
 			especialidadIds: this.editForm.especialidadIds,
-		}).pipe(
+			}),
+			'Estamos actualizando sus datos y especialidades.',
+		).pipe(
 			catchError((error) => {
 				this.savingEdit.set(false);
 				this.aviso.set(avisoError(this.api.describeError(error, 'No se pudo actualizar el profesional.')));
@@ -283,7 +394,6 @@ export class AdminProfessionals {
 			if (result) {
 				this.modal.set(null);
 				this.aviso.set(avisoExito(`${this.nombre(profesional)} quedó actualizado en el padrón.`));
-				this.cargar();
 			}
 		});
 	}
@@ -320,7 +430,11 @@ export class AdminProfessionals {
 
 	private ejecutarReenvio(profesional: AdminProfessional): void {
 		this.busyId.set(profesional.id);
-		this.api.reenviarInvitacion(profesional.id).pipe(
+		this.operationFeedback.track(
+			'Preparando la invitación…',
+			this.api.reenviarInvitacion(profesional.id),
+			'Estamos generando el acceso y enviando el correo.',
+		).pipe(
 			catchError((error) => {
 				this.busyId.set(null);
 				this.aviso.set(avisoError(this.api.describeError(error, 'No se pudo reenviar la invitación.')));
@@ -343,43 +457,45 @@ export class AdminProfessionals {
 	readonly busyId = signal<string | null>(null);
 
 	/**
-	 * Baja lógica del padrón: se pide confirmación porque saca al profesional del
-	 * directorio.
+	 * Suspensión lógica del perfil: se pide confirmación porque lo saca del directorio.
 	 *
-	 * <p>El panel usa "desactivar" y no "suspender" en los dos listados (clientes y
-	 * profesionales) para que sea la misma palabra para la misma acción. El estado
-	 * que devuelve la API sigue siendo SUSPENDIDO.
+	 * La suspensión del perfil también suspende la cuenta asociada para impedir
+	 * el acceso a la aplicación. El estado del perfil sigue siendo SUSPENDIDO.
 	 */
-	desactivar(profesional: AdminProfessional): void {
+	suspender(profesional: AdminProfessional): void {
 		this.confirmacion.set({
-			titulo: 'Desactivar al profesional',
-			mensaje: `¿Querés desactivar a ${this.nombre(profesional)}?`,
+			titulo: 'Suspender al profesional',
+			mensaje: `¿Querés suspender a ${this.nombre(profesional)}?`,
 			detalle:
-				'Deja de aparecer en el directorio y no puede recibir solicitudes nuevas. No se borra nada: conserva su historial, y más adelante podés reactivarlo.',
-			confirmar: 'Desactivar',
+				'Deja de aparecer en el directorio y no puede acceder a la aplicación. No se borra nada: conserva su historial y más adelante podés reactivarlo.',
+			confirmar: 'Suspender',
 			peligro: true,
 			icono: 'pause',
-			ejecutar: () => this.ejecutarDesactivacion(profesional),
+			ejecutar: () => this.ejecutarSuspension(profesional),
 		});
 	}
 
-	private ejecutarDesactivacion(profesional: AdminProfessional): void {
+	private ejecutarSuspension(profesional: AdminProfessional): void {
 		this.busyId.set(profesional.id);
-		this.api.suspendProfessional(profesional.id).pipe(
+		this.operationFeedback.track(
+			'Suspendiendo al profesional…',
+			this.api.suspendProfessional(profesional.id),
+			'Estamos actualizando el perfil y el acceso a la cuenta.',
+		).pipe(
 			map(() => true),
 			catchError((error) => {
 				this.busyId.set(null);
-				this.aviso.set(avisoError(this.api.describeError(error, 'No se pudo desactivar al profesional.')));
+				this.aviso.set(avisoError(this.api.describeError(error, 'No se pudo suspender al profesional.')));
 				return of(false);
 			}),
 		).subscribe((ok) => {
 			this.busyId.set(null);
 			if (ok) {
-				// El backend devuelve SUSPENDIDO: desactivar no activa perfiles.
+				// La cuenta y el perfil quedaron suspendidos en el backend.
 				this.actualizarEstado(profesional.id, 'SUSPENDIDO');
 				this.reflejarEnModal(profesional.id, 'SUSPENDIDO');
 				this.aviso.set(
-					avisoExito(`${this.nombre(profesional)} quedó desactivado y ya no recibe solicitudes.`),
+					avisoExito(`${this.nombre(profesional)} quedó suspendido y ya no recibe solicitudes.`),
 				);
 			}
 		});
@@ -388,10 +504,10 @@ export class AdminProfessionals {
 	/** Reactivar también se confirma: devuelve el acceso al directorio. */
 	reactivar(profesional: AdminProfessional): void {
 		this.confirmacion.set({
-			titulo: 'Reactivar la cuenta',
+			titulo: 'Reactivar al profesional',
 			mensaje: `¿Querés volver a habilitar a ${this.nombre(profesional)}?`,
 			detalle:
-				'Vuelve a aparecer en el directorio. Si todavía no completó su activación, queda como preregistro hasta que la termine.',
+				'Se restablece el acceso y vuelve a aparecer en el directorio si ya había completado su activación. En caso contrario, queda pendiente de activación.',
 			confirmar: 'Reactivar',
 			icono: 'play',
 			ejecutar: () => this.ejecutarReactivacion(profesional),
@@ -400,7 +516,11 @@ export class AdminProfessionals {
 
 	private ejecutarReactivacion(profesional: AdminProfessional): void {
 		this.busyId.set(profesional.id);
-		this.api.reactivateProfessional(profesional.id).pipe(
+		this.operationFeedback.track(
+			'Reactivando al profesional…',
+			this.api.reactivateProfessional(profesional.id),
+			'Estamos restaurando el acceso y la disponibilidad en el directorio.',
+		).pipe(
 			map((result) => (result as { estado?: string } | null)?.estado ?? 'CARGADO'),
 			catchError((error) => {
 				this.busyId.set(null);
@@ -410,11 +530,10 @@ export class AdminProfessionals {
 		).subscribe((estado) => {
 			this.busyId.set(null);
 			if (estado) {
-				// El backend devuelve CARGADO (no ACTIVO): reactivar no activa perfiles.
+				// El backend devuelve CARGADO si el perfil todavía no se activó.
 				this.actualizarEstado(profesional.id, estado);
 				this.reflejarEnModal(profesional.id, estado);
 				this.aviso.set(avisoExito(`${this.nombre(profesional)} quedó reactivado.`));
-				this.cargar();
 			}
 		});
 	}
@@ -499,13 +618,13 @@ export class AdminProfessionals {
 		return cuenta ? cuenta.keycloakId == null : (profesional.estado ?? '').toUpperCase() === 'CARGADO';
 	}
 
-	/** El profesional está desactivado: no entra al directorio ni recibe solicitudes. */
-	estaDesactivado(profesional: AdminProfessional): boolean {
+	/** El profesional está suspendido: no entra al directorio ni recibe solicitudes. */
+	estaSuspendido(profesional: AdminProfessional): boolean {
 		return (profesional.estado ?? '').toUpperCase() === 'SUSPENDIDO';
 	}
 
-	/** Sólo se ofrece desactivar a los perfiles que ya pueden operar. */
-	puedeDesactivarse(profesional: AdminProfessional): boolean {
+	/** Sólo se ofrece suspender los perfiles que tienen cuenta vinculada o están activos. */
+	puedeSuspenderse(profesional: AdminProfessional): boolean {
 		const estado = (profesional.estado ?? '').toUpperCase();
 		return estado === 'ACTIVO' || estado === 'CARGADO';
 	}

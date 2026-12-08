@@ -49,10 +49,9 @@ FROM nginx:1.27-alpine
 # cuando usa la carpeta `browser` como carpeta de salida.
 COPY --from=build /app/dist/vincula-up-web/browser /usr/share/nginx/html
 
-# Configuracion y certificados. Ambos se vuelven a montar como bind-mounts desde
-# docker-compose.yml, asi que editarlo no requiere reconstruir la imagen.
+# Configuracion. Los certificados se montan desde el host en docker-compose.yml
+# y no se copian a la imagen.
 COPY nginx/nginx.conf /etc/nginx/nginx.conf
-COPY nginx/certs /etc/nginx/certs
 
 EXPOSE 80 443
 CMD ["nginx", "-g", "daemon off;"]

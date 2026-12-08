@@ -24,6 +24,7 @@ Vincula-UP sistematiza y moderniza esta vinculación:
 3. **Gestión de turnos:** El profesional acepta o rechaza indicando motivo obligatorio, validando no superposición de horarios.
 4. **Coordinación:** Ambos participantes coordinan detalles mediante chat en tiempo real por WebSocket.
 5. **Cierre y reputación:** Al completarse el trabajo, el cliente califica el servicio con estrellas y comentario.
+6. **Interfaz consistente:** La navbar presenta la identidad de sesión sin mostrar el rol como texto redundante y los estados de carga críticos usan un único indicador visual contextual.
 
 ## Stack Tecnológico
 
@@ -34,20 +35,30 @@ Vincula-UP sistematiza y moderniza esta vinculación:
 | **Identidad** | Keycloak 26 | Autenticación OIDC + PKCE S256, roles y validación JWKS |
 | **Persistencia** | PostgreSQL 16 | Base de datos relacional para datos de negocio |
 | **Archivos** | Volumen Docker `fotos_data` | Almacenamiento privado de fotos fuera de la base de datos relacional |
+| **Correo** | SMTP externo | Keycloak y el BFF lo consumen directamente para flujos de identidad y avisos de aplicación |
 | **Tiempo Real** | WebSocket + STOMP | Mensajería de chat en vivo y notificaciones reactivas |
 | **Geolocalización** | OpenStreetMap / Nominatim | Geocodificación y orden por cercanía con caché y rate limiting |
 | **Infraestructura** | Docker Compose + Nginx 1.27 | Proxy inverso, terminación TLS y enrutamiento con buffers |
 
 Todo el entorno se ejecuta mediante Docker: no se requiere instalar Node ni Java en la máquina host.
 
+SMTP y el volumen de fotos son dependencias de infraestructura, no microservicios.
+El BFF valida y sirve las fotos privadas desde `fotos_data` y envía avisos por
+SMTP; los microservicios de dominio solo persisten la clave de la foto y no
+dependen del correo. Esta configuración es adecuada para el MVP de una instancia:
+para correo con entrega garantizada se requiere procesamiento asíncrono y para
+escalar fotos entre varias instancias se necesita almacenamiento compartido (por
+ejemplo, S3 o MinIO).
+
 ---
 
 ## Deploy local desde cero
 
 La configuración del realm de Keycloak se aplica automáticamente al levantar
-Docker. Para el entorno local solo hay que preparar el host y confiar en la CA
-de desarrollo; `.env` es opcional si se usan los valores de demo. Después, un
-único comando construye y arranca todo el stack.
+Docker. Para el entorno local hay que preparar el host y generar certificados
+TLS; confiar en la CA es opcional y siempre manual. `.env` también es opcional
+si se usan los valores de demo. Después, un único comando construye y arranca el
+stack.
 
 ### 1. Requisitos
 
@@ -71,12 +82,27 @@ echo "127.0.0.1 vincula-up.local" | sudo tee -a /etc/hosts
 Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "127.0.0.1 vincula-up.local"
 ```
 
-El repositorio trae una CA de desarrollo (`nginx/certs/ca.crt`). Instalala asi:
+Los certificados TLS se generan localmente y no se versionan. En Linux/macOS,
+generá la CA y el certificado del servidor antes de levantar Compose:
+
+```bash
+bash scripts/linux-macos/generate-certs.sh
+```
+
+`./scripts/deploy.sh` también los genera si faltan. Esto **no instala ni confía
+automáticamente** en la CA. Solo si decidís confiar en ella en tu equipo,
+ejecutá explícitamente el importador:
 
 **Linux:** `bash scripts/linux-macos/import-ca.sh`
 **Windows:** `powershell -ExecutionPolicy Bypass -File .\scripts\windows\import-ca.ps1`
 
-> Importa siempre `ca.crt` (la CA), nunca `server.crt`.
+En Linux, el importador instala la CA en el store del sistema y la base NSS de
+Chromium/Chrome y Firefox. Reiniciá el navegador después de importarla.
+
+> Importá únicamente la CA local (`ca.crt`), nunca `server.crt`. Antes de confiar
+> en la nueva CA, eliminá de los almacenes cualquier `VinculaUP-CA` anterior.
+> Una clave de CA previa estuvo en el historial Git; borrar los archivos de la
+> versión actual no la elimina de clones ni del historial remoto.
 
 ### 3. Configuración opcional
 
@@ -98,23 +124,26 @@ Copy-Item .env.example .env
 ### 4. Levantar la aplicación
 
 ```bash
-# Despliegue rápido (importa CA, crea .env, levanta stack y bootstrap Keycloak)
-./scripts/deploy.sh  # script que importa CA, crea .env, levanta el stack y bootstrap Keycloak en un solo paso
+# Despliegue rápido (genera TLS local, crea .env, levanta stack y bootstrap Keycloak)
+./scripts/deploy.sh
 ```
 
 #### Opción 1: Despliegue totalmente automatizado
 ```bash
-# Importa CA, crea .env, levanta stack y bootstrap Keycloak
-./scripts/deploy.sh  # script que importa CA, crea .env, levanta el stack y bootstrap Keycloak en un solo paso
+# Genera TLS local si falta, crea .env, levanta stack y bootstrap Keycloak
+./scripts/deploy.sh
 ```
 
 #### Opción 2: Despliegue manual (pasos por separado)
 ```bash
-# Importar la CA (Linux/macOS)
-bash scripts/linux-macos/import-ca.sh
+# Generar certificados TLS locales (Linux/macOS; no importa la CA)
+bash scripts/linux-macos/generate-certs.sh
 
 # Crear .env si no existe (usar la plantilla)
 cp .env.example .env   # o ajusta según necesites
+
+# Importar la CA solo si decidís confiar en ella (opcional, Linux/macOS)
+# bash scripts/linux-macos/import-ca.sh
 
 # Levantar el stack (rebuild)
 docker compose up --build -d

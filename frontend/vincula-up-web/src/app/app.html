@@ -1,17 +1,9 @@
-<!--
-Una sola navegación para todo el sitio: la barra superior va siempre (también
-dentro del panel de administración) y en móvil se suma la barra inferior
-para pasar entre secciones. El footer del sitio no se muestra en el panel.
--->
+<!-- Una sola navegación y el mismo pie informativo en todas las secciones. -->
 <app-navbar />
 <main>
 	<router-outlet />
 </main>
-@if (enPanelAdmin()) {
-	<app-admin-footer />
-} @else {
-	<app-footer />
-}
+<app-footer />
 <vu-tabbar />
 
 <!--
@@ -26,4 +18,5 @@ Animación de inicio de sesión y verificación de credenciales de acceso.
 Disimula las consultas iniciales y evita el parpadeo de modales o pantallas.
 -->
 <app-auth-loading />
+<app-operation-feedback />
 <vu-toasts />

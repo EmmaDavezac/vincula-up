@@ -31,53 +31,72 @@
 		}
 
 		@if (loading()) {
-			<!-- Skeleton de la grilla de tarjetas: no adivina el contenido, sólo la forma. -->
-			<vu-skeleton-list variant="card" [count]="4" />
+			<div class="requests__loading">
+				<vu-skeleton-list [variant]="isProfessional() ? 'request-professional' : 'request-client'" [count]="4" />
+			</div>
 		} @else if (requests().length) {
 			<div class="requests__bar">
 				<div class="requests__filters">
 					<label class="requests__field requests__field--search">
 						<span>{{ isProfessional() ? 'Buscar cliente o dirección' : 'Buscar profesional o dirección' }}</span>
-						<input
-							class="vu-input vu-input--sm"
-							type="search"
-							[ngModel]="requestSearch()"
-							(ngModelChange)="cambiarBusqueda($event)"
-							placeholder="Nombre o dirección"
-							[attr.aria-label]="isProfessional() ? 'Buscar por nombre de cliente o dirección' : 'Buscar por nombre de profesional o dirección'"
-						/>
+						<div class="vu-field-with-icon requests__search-wrap">
+							<vu-icon name="search" [size]="17" class="vu-field-icon" />
+							<input
+								class="vu-input vu-input--sm vu-input--search"
+								type="search"
+								[ngModel]="requestSearch()"
+								(ngModelChange)="cambiarBusqueda($event)"
+								placeholder="Nombre o dirección"
+								[attr.aria-label]="isProfessional() ? 'Buscar por nombre de cliente o dirección' : 'Buscar por nombre de profesional o dirección'"
+							/>
+							@if (requestSearch()) {
+								<button type="button" class="vu-admin-search__clear" aria-label="Borrar búsqueda" title="Borrar búsqueda" (click)="limpiarBusqueda()">
+									<vu-icon name="x" [size]="18" />
+								</button>
+							}
+						</div>
 					</label>
 
-					<div class="requests__filter-options">
-						<label class="requests__field requests__field--category">
-							<span>Filtrar por categoría</span>
+					<div class="requests__controls">
+						<div class="requests__filter-options">
+							<label class="requests__field">
+								<span>Filtrar por categoría:</span>
 							<select class="vu-select vu-select--sm" [ngModel]="specialtyFilter()" (ngModelChange)="cambiarCategoriaFiltro($event)">
 								<option value="TODAS">Todas</option>
 								@for (option of specialtyOptions(); track option.value) {
 									<option [value]="option.value">{{ option.label }}</option>
 								}
 							</select>
-						</label>
+							</label>
 
-						<label class="requests__field requests__field--status">
-							<span>Filtrar por estado</span>
+							<label class="requests__field">
+								<span>Filtrar por estado:</span>
 							<select class="vu-select vu-select--sm" [ngModel]="statusFilter()" (ngModelChange)="cambiarEstadoFiltro($event)">
 								@for (option of statusOptions; track option.value) {
 									<option [value]="option.value">{{ option.label }}</option>
 								}
 							</select>
-						</label>
+							</label>
 
-						@if (hasActiveFilters()) {
-							<button type="button" class="vu-btn vu-btn--outline vu-btn--sm" (click)="clearFilters()">Limpiar</button>
-						}
+						</div>
+
+						<label class="requests__field requests__field--order">
+							<span>Ordenar por fecha del turno:</span>
+							<select class="vu-select vu-select--sm" [ngModel]="requestOrder()" (ngModelChange)="cambiarOrden($event)">
+								<option value="newest">Más reciente primero</option>
+								<option value="oldest">Más antigua primero</option>
+							</select>
+						</label>
 					</div>
 				</div>
 			</div>
 
 			@if (refreshing() || filtersRefreshing()) {
 				<div class="requests__refreshing" aria-live="polite">
-					<vu-skeleton-list variant="card" [count]="3" />
+					<vu-skeleton-list
+						[variant]="isProfessional() ? 'request-professional' : 'request-client'"
+						[requestShapes]="requestSkeletonShapes().slice(0, 3)"
+					/>
 				</div>
 			} @else if (filteredRequests().length) {
 				<div class="requests__grid">
@@ -194,25 +213,42 @@
 						}
 
 					<div class="req-card__actions">
-						<!--
-							Un único botón para cualquier cambio de estado: el profesional
-							acepta, rechaza, completa o cancela; el cliente completa o cancela.
-						-->
-						@if (estadosDisponibles(request).length) {
-							<button type="button" class="vu-btn vu-btn--outline vu-btn--sm req-card__action--status" (click)="abrirActualizarEstado(request)">
+						@if (isProfessional() && request.status === 'PENDIENTE') {
+							<button
+								type="button"
+								class="vu-btn vu-btn--ink vu-btn--sm req-card__action--accept"
+								(click)="elegirEstado(request, 'ACEPTADA')"
+							>
+								Aceptar
+							</button>
+							<button
+								type="button"
+								class="vu-btn vu-btn--danger vu-btn--sm req-card__action--reject"
+								(click)="elegirEstado(request, 'RECHAZADA')"
+							>
+								Rechazar
+							</button>
+						} @else if (estadosDisponibles(request).length) {
+							<button type="button" class="vu-btn vu-btn--ink vu-btn--sm req-card__action--status" (click)="abrirActualizarEstado(request)">
 								Actualizar estado
 							</button>
 						}
 
-						<!-- El chat queda disponible para los dos lados una vez aceptada. -->
-						@if (request.status === 'ACEPTADA') {
+						<!-- El chat queda disponible durante la coordinación y la ejecución. -->
+						@if (puedeChatear(request)) {
 							<button type="button" class="vu-btn vu-btn--outline vu-btn--sm req-card__action--secondary" (click)="toggleChat(request.id)">
 								{{ activeChatId() === '' + request.id ? 'Cerrar chat' : 'Ir al chat' }}
 							</button>
 						}
 
 						@if (!isProfessional() && (request.status === 'RECHAZADA' || request.status === 'VENCIDA')) {
-							<a class="vu-btn vu-btn--outline vu-btn--sm vu-btn--coral-text req-card__action--status" routerLink="/solicitar">Buscar otro profesional</a>
+							<a
+								class="vu-btn vu-btn--outline vu-btn--sm vu-btn--coral-text req-card__action--status"
+								routerLink="/solicitar"
+								[queryParams]="{ reintentar: request.id }"
+							>
+								Buscar otro profesional
+							</a>
 						}
 					</div>
 
@@ -270,9 +306,12 @@
 			} @else {
 				<div class="requests__empty-results" role="status">
 					<p>No encontramos solicitudes con esos filtros.</p>
-					<button type="button" class="vu-btn vu-btn--outline vu-btn--sm" (click)="clearFilters()">Limpiar filtros</button>
 				</div>
 			}
+		} @else {
+			<div class="requests__empty-results" role="status">
+				<p>{{ isProfessional() ? 'Todavía no recibiste solicitudes.' : 'Todavía no enviaste solicitudes.' }}</p>
+			</div>
 		}
 		<!-- ── Chat de coordinación ── -->
 		<ng-template #chatDialog>
@@ -304,7 +343,7 @@
 				}
 			</div>
 
-			@if (chat.status === 'ACEPTADA') {
+			@if (puedeChatear(chat)) {
 				<div class="chat-modal__composer">
 					<input class="vu-input chat-modal__input" [ngModel]="chatInput()" (ngModelChange)="chatInput.set($event)"
 						placeholder="Escribí un mensaje..." (keyup.enter)="sendMessage(chat.id)" />
@@ -338,9 +377,10 @@
 					@for (opcion of estadosDisponibles(solicitud); track opcion) {
 						<button
 							type="button"
-							class="status-option"
-							[class.is-cancel]="opcion === 'CANCELADA'"
-							[class.is-reject]="opcion === 'RECHAZADA'"
+							class="vu-btn status-option"
+							[class.vu-btn--outline]="opcion !== 'ACEPTADA' && opcion !== 'COMPLETADA' && opcion !== 'CANCELADA' && opcion !== 'RECHAZADA'"
+							[class.vu-btn--ink]="opcion === 'ACEPTADA' || opcion === 'COMPLETADA'"
+							[class.vu-btn--danger]="opcion === 'CANCELADA' || opcion === 'RECHAZADA'"
 							(click)="elegirEstado(solicitud, opcion)"
 						>
 							{{ etiquetaEstado(opcion) }}
@@ -352,12 +392,13 @@
 	}
 </ng-template>
 
-	<!-- Cancelación: única transición que pide un mensaje, y es obligatorio. -->
-	<ng-template #cancelDialog>
+	<ng-template #reasonDialog>
 		@if (estadoAConfirmar() && solicitudDelModal(); as solicitud) {
 			<section class="status-modal">
 				<header mat-dialog-title class="status-modal__head">
-					<h2 class="status-modal__title">Cancelar la solicitud</h2>
+					<h2 class="status-modal__title">
+						{{ estadoAConfirmar() === 'CANCELADA' ? 'Cancelar la solicitud' : 'Rechazar la solicitud' }}
+					</h2>
 					<button type="button" mat-button class="vu-btn vu-btn--quiet vu-btn--sm" (click)="volverAEstadoOpciones()" aria-label="Cerrar">
 						<vu-icon name="x" [size]="18" />
 					</button>
@@ -368,17 +409,42 @@
 					{{ nombreContraparte(solicitud) }} · {{ solicitud.date }} · {{ horarioLabel(solicitud) }}
 				</p>
 
-				<label class="vu-label status-modal__motivo">
-					Motivo de la cancelación <span class="vu-required">obligatorio</span>
-					<textarea
-						class="vu-textarea"
-						rows="3"
-						maxlength="300"
-						[ngModel]="motivoEstado()"
-						(ngModelChange)="motivoEstado.set($event); motivoError.set('')"
-						placeholder="Contale a la contraparte por qué se cancela el turno."
-					></textarea>
+				<label class="vu-label status-modal__motivo" for="request-reason">
+					Motivo
+					@if (estadoAConfirmar() === 'CANCELADA') {
+						<span class="vu-required">obligatorio</span>
+					} @else {
+						<span class="muted">(opcional)</span>
+					}
+					<select
+						id="request-reason"
+						class="vu-select"
+						[ngModel]="motivoSeleccionado()"
+						(ngModelChange)="motivoSeleccionado.set($event); motivoEstado.set(''); motivoError.set('')"
+					>
+						<option value="">
+							{{ estadoAConfirmar() === 'CANCELADA' ? 'Seleccioná un motivo' : 'Sin motivo' }}
+						</option>
+						@for (motivo of motivosSolicitud; track motivo) {
+							<option [value]="motivo">{{ motivo }}</option>
+						}
+					</select>
 				</label>
+
+				@if (motivoSeleccionado() === 'Otro') {
+					<label class="vu-label status-modal__motivo" for="request-reason-detail">
+						Contanos brevemente
+						<textarea
+							id="request-reason-detail"
+							class="vu-textarea"
+							rows="3"
+							maxlength="100"
+							[ngModel]="motivoEstado()"
+							(ngModelChange)="motivoEstado.set($event); motivoError.set('')"
+							placeholder="Escribí un motivo breve (máximo 100 caracteres)."
+						></textarea>
+					</label>
+				}
 
 				@if (motivoError()) {
 					<p class="status-modal__error" role="alert">{{ motivoError() }}</p>
@@ -386,8 +452,9 @@
 				</div>
 
 				<div mat-dialog-actions class="status-modal__actions">
-					<button type="button" mat-flat-button class="vu-btn vu-btn--danger" (click)="confirmarCancelacion()">
-						Confirmar cancelación
+					<button type="button" mat-button class="vu-btn vu-btn--outline" (click)="volverAEstadoOpciones()">Volver</button>
+					<button type="button" mat-flat-button class="vu-btn vu-btn--danger" (click)="confirmarMotivoEstado()">
+						{{ estadoAConfirmar() === 'CANCELADA' ? 'Confirmar cancelación' : 'Confirmar rechazo' }}
 					</button>
 				</div>
 			</section>
@@ -414,8 +481,8 @@
 			}
 
 			@if (googleMapsUrl(solicitud); as gmaps) {
-				<div class="status-modal__actions">
-					<a class="vu-btn vu-btn--coral" [href]="gmaps" target="_blank" rel="noopener noreferrer">
+				<div class="status-modal__actions vu-dialog-actions">
+					<a class="vu-btn vu-btn--ink" [href]="gmaps" target="_blank" rel="noopener noreferrer">
 						Abrir en Google Maps
 					</a>
 				</div>
@@ -427,8 +494,7 @@
 </div>
 
 <!--
-	Confirmación de las transiciones que no son cancelación (aceptar, rechazar o
-	completar): la cancelación tiene su propio paso porque además pide el motivo.
+	Confirmación de las transiciones que no requieren el formulario de motivos.
 -->
 @if (confirmacionTransicion()) {
 	<vu-confirm

@@ -25,6 +25,126 @@
 
 ## Historial
 
+### [2026-11-18] - fix: explicar y esperar mejoras de precisión GPS
+- **Objetivo:** Aclarar por qué una ubicación puede ser imprecisa aunque el permiso esté concedido, y evitar cortar el intento ante errores transitorios.
+- **Cambios realizados:**
+  - En solicitudes, `watchPosition` ahora continúa hasta 15 segundos después de una lectura imprecisa para permitir que el dispositivo reporte un punto mejor; solo se detiene antes ante una posición de hasta 100 m o si se deniega el permiso.
+  - Los errores explican que el permiso solo autoriza el acceso y no garantiza precisión, y recomiendan revisar los servicios de ubicación del dispositivo o ajustar el pin en el mapa.
+  - La detección GPS durante la activación del perfil también da hasta 15 segundos y muestra un mensaje equivalente ante una lectura imprecisa.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts`, `frontend/vincula-up-web/src/app/activation/activation.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-18] - fix: restaurar detección tolerante de ubicación
+- **Objetivo:** Recuperar el comportamiento de geolocalización que permitía ubicar al usuario aunque el dispositivo no alcanzara una precisión GPS estricta.
+- **Cambios realizados:**
+  - La detección vuelve a aplicar la primera posición válida, refina el punto mientras espera una lectura de hasta 80 m y conserva la mejor posición recibida al vencer el tiempo.
+  - Si no llega ninguna posición de alta precisión, usa una consulta de menor precisión como alternativa en lugar de fallar directamente.
+  - Se cancelan los seguimientos y temporizadores al terminar, se evita iniciar detecciones duplicadas y se libera el bloqueo de desplazamiento al completar o fallar.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente.
+
+### [2026-11-18] - fix: evitar ubicaciones automáticas imprecisas
+- **Objetivo:** Evitar que una ubicación por IP, una lectura obsoleta o una posición demasiado imprecisa se presente como la ubicación actual del usuario.
+- **Cambios realizados:**
+  - Se eliminó por completo la consulta de ubicación por IP. En solicitudes se usa únicamente geolocalización del navegador de alta precisión, sin caché, con un máximo de 10 segundos; solo se acepta una precisión reportada de hasta 100 m.
+  - Se valida que las coordenadas y la precisión sean valores válidos. Si el dispositivo no obtiene una posición confiable, se muestra un error y se pide ajustar el pin o ingresar la dirección, sin aplicar una ubicación aproximada.
+  - La detección durante la activación del perfil también dejó de usar ubicación por IP y el punto institucional como fallback; solo aplica lecturas GPS con precisión reportada de hasta 100 m.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts`, `frontend/vincula-up-web/src/app/activation/activation.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-18] - fix: agregar respaldo de ubicación aproximada por red
+- **Objetivo:** Evitar que la detección termine únicamente con un mensaje genérico cuando el navegador no obtiene coordenadas.
+- **Cambios realizados:**
+  - Si el GPS y la lectura de red del navegador no entregan coordenadas, se intenta obtener una ubicación aproximada por IP, salvo que el usuario haya denegado el permiso de ubicación.
+  - Se valida que las coordenadas recibidas sean válidas y se informa que el punto puede tener varios kilómetros de diferencia para que se ajuste en el mapa.
+  - Si tampoco está disponible la ubicación por IP, se indica que puede ingresarse la dirección manualmente o seleccionar el punto en el mapa.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-18] - fix: bloquear el scroll del documento al detectar ubicación
+- **Objetivo:** Impedir el desplazamiento del fondo mientras se muestra la carga de detección de ubicación en el formulario de solicitud.
+- **Cambios realizados:**
+  - El documento conserva su posición y fija `html` y `body` mientras se detecta la ubicación; el scroll se restaura al terminar o salir de la pantalla.
+  - La geolocalización de menor precisión se solicita en paralelo al GPS de alta precisión, para obtener un punto aproximado en dispositivos sin GPS.
+  - Si ambos intentos fallan, se conserva el error real del navegador para mostrar una indicación útil en vez de un mensaje genérico.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-18] - ux: mostrar progreso contextual en transacciones
+- **Objetivo:** Reemplazar los indicadores de carga sin contexto por mensajes claros durante operaciones de guardado, borrado, creación, cambios de estado, detección de ubicación y cierre de sesión.
+- **Cambios realizados:**
+  - Se agregó una capa global reutilizable con mensaje, detalle y barra de progreso indeterminada, que bloquea el scroll y se libera al completar la operación.
+  - Se conectó a guardados de cuenta y profesionales, alta de profesionales y categorías, gestión de categorías, suspensión/reactivación, actualización de solicitudes, chat, calificaciones y activación del perfil.
+  - El cierre de sesión informa que está finalizando de forma segura; el flujo de solicitud detalla qué se está haciendo al detectar ubicación o enviar el turno.
+  - Se respetan las preferencias de movimiento reducido para las animaciones de progreso.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/app.ts`, `app.html`, `core/services/operation-feedback.service.ts`, `shared/operation-feedback/`, `shared/navbar/navbar.ts`, `account/account.ts`, `activation/activation.ts`, `admin/admin-categories/admin-categories.ts`, `admin/admin-categories/admin-category-new.ts`, `admin/admin-clients/admin-clients.ts`, `admin/admin-professionals/admin-professionals.ts`, `admin/admin-professionals/admin-professional-new.ts`, `my-requests/my-requests.ts`, `request/request.ts`, `request/request.html`, `request/request.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-18] - fix: bloquear scroll de fondo y agilizar ubicación en solicitudes
+- **Objetivo:** Evitar el desplazamiento del contenido detrás de los diálogos y la carga de solicitudes, y mejorar el tiempo y precisión de la detección GPS.
+- **Cambios realizados:**
+  - Los diálogos de confirmación y el overlay de carga bloquean el scroll del fondo; el bloqueo se libera al cerrar o terminar la operación.
+  - La detección GPS ahora conserva la lectura más precisa durante un máximo de 8 segundos, usa lecturas recientes y hace una sola geocodificación inversa con timeout reducido.
+  - Si el dispositivo no alcanza una precisión de 75 m, se usa la mejor lectura obtenida y se informa la precisión estimada para que el usuario ajuste el pin.
+  - Se cancelan las lecturas GPS pendientes al salir de la pantalla.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts`, `request.html`, `request.css`, `frontend/vincula-up-web/src/app/shared/confirm/confirm.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-17] - ux: mostrar aceptar y rechazar directamente en solicitudes pendientes
+- **Objetivo:** Evitar que el profesional tenga que abrir «Actualizar estado» para aceptar o rechazar una solicitud pendiente.
+- **Cambios realizados:**
+  - En solicitudes pendientes recibidas por profesionales se muestran directamente los botones «Aceptar» y «Rechazar».
+  - Se conservan las confirmaciones de aceptación y el formulario de motivo opcional del rechazo; las demás transiciones mantienen el acceso existente a «Actualizar estado».
+  - Archivos modificados: `frontend/vincula-up-web/src/app/my-requests/my-requests.html`, `my-requests.css` y `my-requests.ts`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-17] - fix: evitar carga infinita al detectar ubicación
+- **Objetivo:** Corregir el indicador de carga de ubicación del flujo `/solicitar`, que podía quedar activo si el GPS no entregaba lecturas.
+- **Cambios realizados:**
+  - Si `watchPosition` no obtiene una ubicación inicial en 12 segundos, se detiene y se inicia la consulta de ubicación de menor precisión con tiempo límite.
+  - Si ese intento falla, se apaga el indicador y se informa que puede ingresarse la dirección manualmente.
+  - La geocodificación inversa ahora aborta tras 8 segundos y usa el nombre de respaldo, evitando que una petición de red pendiente prolongue la carga indefinidamente.
+  - Archivo modificado: `frontend/vincula-up-web/src/app/request/request.ts`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-17] - feat: ordenar el ciclo de solicitudes y unificar la suspensión de cuentas
+- **Objetivo:** Hacer que la solicitud avance por etapas verificables, separar el aviso del profesional de la confirmación del cliente, y mantener coherentes los motivos de rechazo/cancelación y los estados de cuenta.
+- **Cambios realizados:**
+  - El flujo ahora es `PENDIENTE` → `ACEPTADA` → `EN_CAMINO` → `TRABAJO_REALIZADO` → `COMPLETADA`; el profesional realiza las dos transiciones intermedias y solo el cliente confirma la finalización. Ambas partes pueden cancelar en etapas no finales con motivo obligatorio.
+  - El rechazo admite motivo opcional. Rechazo y cancelación comparten opciones comunes y «Otro»; el texto libre admite hasta 100 caracteres.
+  - Las cuentas de clientes y profesionales usan `ACTIVO`/`SUSPENDIDO`. Suspender o reactivar un profesional sincroniza el perfil y su cuenta; `CARGADO` queda reservado al perfil aún no activado.
+  - Se ajustan las notificaciones, permisos, etiquetas y documentación del flujo.
+  - **Archivos modificados:**
+    - `backend/bff-web/src/main/java/com/vinculaup/bff_web/client/SolicitudesClient.java`, `config/SecurityConfig.java`, `controller/ApiController.java`, `service/BackendGateway.java`, `service/NotificacionService.java`.
+    - `backend/ms-profesionales/src/main/java/com/vinculaup/ms_profesionales/entity/Profesional.java`.
+    - `backend/ms-solicitudes/src/main/java/com/vinculaup/ms_solicitudes/config/SolicitudDataInitializer.java`, `controller/SolicitudController.java`, `dto/CambiarEstadoRequest.java`, `entity/EstadoSolicitud.java`, `entity/Solicitud.java`, `service/SolicitudService.java`.
+    - `backend/ms-usuarios/src/main/java/com/vinculaup/ms_usuarios/controller/UsuarioController.java`, `entity/EstadoUsuario.java`, `entity/Usuario.java`.
+    - `frontend/vincula-up-web/src/app/admin/admin-clients/admin-clients.html` y `admin-clients.ts`; `admin-dashboard/admin-dashboard.ts`; `admin-professionals/admin-professionals.html` y `admin-professionals.ts`.
+    - `frontend/vincula-up-web/src/app/core/models/admin.ts`, `core/models/service-request.ts`, `core/services/api.service.ts`, `core/services/notification.service.ts`.
+    - `frontend/vincula-up-web/src/app/my-requests/my-requests.css`, `my-requests.html`, `my-requests.ts` y `frontend/vincula-up-web/src/styles.css`.
+    - `ESPECIFICACION.md`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:**
+  - `npm --prefix frontend/vincula-up-web run build` — correcto.
+  - `./mvnw clean compile` en `backend/ms-solicitudes`, `backend/bff-web`, `backend/ms-profesionales` y `backend/ms-usuarios` — correcto.
+  - `git diff --check` — sin errores.
+
+### [2026-11-17] - docs: actualizar arquitectura y resultados de planificación del MVP
+- **Objetivo:** Alinear la documentación sobre SMTP, almacenamiento de fotos y responsabilidades del BFF; registrar los resultados por tarea planificada y los errores encontrados durante la ejecución.
+- **Cambios realizados:**
+  - `ESPECIFICACION.md`: distingue el BFF de los microservicios de dominio, aclara el consumo directo del proveedor SMTP y del volumen local, y documenta las limitaciones de entrega best-effort, escalado y respaldo.
+  - `MVP Grupo 8- DACS.md`: actualiza el estado real de los sprints, agrega el resultado de cada subtarea de planificación y registra incidentes técnicos documentados con causa y resolución.
+  - `README.md`, `MANUAL.md`, `keycloak/import/README.md` y `Entrega Proyecto Final Grupo 5.md`: sincronizan la explicación de los límites arquitectónicos y las decisiones implementadas; el manual deja de referenciar un script de mantenimiento eliminado.
+- **Verificación:** Revisión de consistencia documental y `git diff --check`. No se ejecutan pruebas de código porque esta tarea solo modifica documentación.
+
+### [2026-11-16] - ux: unificar navegación admin y skeletons fieles a los listados
+- **Objetivo:** Evitar una navegación administrativa duplicada y hacer que los placeholders reflejen los ítems reales durante la carga.
+- **Cambios realizados:**
+  - Se elimina el pie exclusivo de administración que repetía enlaces de navegación; el panel conserva la navbar y tabbar compartidas.
+  - Se agregan skeletons específicos para filas de profesionales, clientes y categorías, incluyendo sus campos, badges y acciones.
+  - Las solicitudes enviadas y recibidas usan formas distintas; las recibidas incluyen el espacio del mapa.
+  - Archivos modificados: `frontend/vincula-up-web/src/app/app.html`, `app.ts`, los listados administrativos, `my-requests.html` y `shared/skeleton-list/`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build`.
+
 ### [2026-11-16] - ux: unificar botones de acción en listados de administración
 - **Objetivo:** Dar una presentación consistente a las acciones de las filas de profesionales, categorías y clientes.
 - **Cambios realizados:**
@@ -1110,7 +1230,7 @@
     - Diagramas de estados y tablas de transiciones formales para el ciclo de vida de la Solicitud (`PENDIENTE`, `ACEPTADA`, `RECHAZADA`, `COMPLETADA`, `CANCELADA`, `VENCIDA`) y para los estados de Cuenta (`CARGADO`, `ACTIVO`, `SUSPENDIDO`, `INACTIVO`).
   - **Análisis de arquitectura y resolución de puntos clave:**
     - *Conector a API externa:* Especificación técnica de OpenStreetMap / Nominatim con caché LRU de 500 entradas (TTL 10 min), rate-limiting y degradación en 2 capas.
-    - *Conector SMTP:* Contrato de infraestructura con variables `KEYCLOAK_SMTP_*`, STARTTLS, separación de `From` y `Reply-To`, retry policy y tolerancia a fallos.
+    - *Conector SMTP:* Contrato de infraestructura con variables `KEYCLOAK_SMTP_*`, STARTTLS, separación de `From` y `Reply-To`, envío best-effort y registro de fallos; el MVP no implementa reintentos automáticos.
     - *Persistencia de fotos y SMTP en microservicios:* Fundamentación arquitectónica de por qué NO violan los principios de microservicios (desacoplamiento de binarios fuera de Postgres mediante volumen nombrado `fotos_data`, interfaz extensible a S3/MinIO, y notificaciones desacopladas en BFF).
   - **Corrección de inconsistencias del modelo:** Unificada la definición de `fotoUrl` en `Usuario` y `Profesional` (ambas guardan la clave textual `perfiles/<uuid>.jpg` en el volumen privado, nunca una URL pública directa).
   - **Prototipos y diseño visual:** Enlace al prototipo interactivo en Vercel, enlaces a las figuras en Drive y formalización de tokens de diseño y reglas de botones.
@@ -1160,3 +1280,320 @@
   - **`ESPECIFICACION.md`:** Agregada mención de los informes académicos formales en el bloque introductorio.
   - **`WALKTHROUGH.md`:** Esta entrada.
 - **Verificación:** `git diff --stat` confirma que solo se modifican archivos `.md`. No hay cambios de código, por lo que no aplica compilación backend/frontend.
+
+### [2026-11-16] - fix: proteger formularios de administración ante descarte
+- **Objetivo:** Evitar que el alta o la edición de profesionales y categorías pierda datos al cambiar de sección o cancelar.
+- **Cambios realizados:**
+  - Se agregó un guard de salida para altas de profesional/categoría y para los listados con edición inline o modal.
+  - Se reutilizó el diálogo visual de confirmación para confirmar el descarte solo cuando hay cambios; cancelar el diálogo mantiene el formulario abierto.
+  - El botón «Cancelar» del renombre y los controles de cierre/cancelación de la edición modal piden confirmación si se modificaron datos.
+  - Mientras hay un guardado en curso, no se permite abandonar/cerrar el formulario.
+- **Archivos modificados:** rutas y componentes administrativos de profesionales y categorías, el modelo de confirmación y un nuevo guard de administración.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check` finalizaron correctamente.
+
+### [2026-11-16] - feat: filtros y orden en listados administrativos
+- **Objetivo:** Quitar enlaces redundantes al resumen y facilitar la búsqueda, filtrado y orden de los listados del panel.
+- **Cambios realizados:**
+  - Se quitaron los enlaces «← Resumen» de los listados de profesionales, clientes y categorías.
+  - Profesionales ahora permite filtrar por estado y especialidad, además de buscar por texto y ordenar por nombre A–Z/Z–A.
+  - Clientes ahora permite filtrar por estado y ordenar por actividad o por nombre A–Z/Z–A.
+  - Categorías ahora permite ordenar por nombre A–Z/Z–A.
+  - Se actualizaron el [MANUAL.md](./MANUAL.md) y los controles para adaptarse a pantallas angostas.
+- **Archivos modificados:** listados administrativos de profesionales, clientes y categorías, sus estilos y `MANUAL.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - feat: skeleton de resumen y ajuste de valoración
+- **Objetivo:** Mostrar placeholders del dashboard mientras carga y evitar que el promedio «5.0 / 5» se parta en dos líneas en móvil.
+- **Cambios realizados:**
+  - Se reemplazó el mensaje de carga por skeletons de las seis métricas, la demanda por especialidad y el embudo de solicitudes.
+  - Se redujo el tamaño del promedio y se impidió que se ajuste en dos líneas.
+  - Se documentó la carga visual del resumen en el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** dashboard administrativo, estilos globales, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: alinear controles móviles y clarificar confirmaciones
+- **Objetivo:** Mejorar la disposición móvil de los listados administrativos y hacer explícita la protección de la edición de categorías.
+- **Cambios realizados:**
+  - En móvil, los filtros quedan en una fila y el ordenamiento en otra, ambos alineados a la derecha con etiquetas «Filtrar por» y «Ordenar por».
+  - Los botones «Nuevo» de profesionales y categorías se alinean a la derecha en pantallas estrechas.
+  - La edición de categoría confirma tanto al cancelar como al cambiar de sección, incluso si aún no se modificó el nombre; el mensaje diferencia si se descartarían cambios.
+  - El diálogo de confirmación ahora usa botones nativos del sistema visual para que las variantes primaria y secundaria se distingan claramente.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** estilos y templates de listados de profesionales, clientes y categorías, el componente compartido de confirmación y documentación.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: mejorar el perfil y seguridad de cuenta en móvil
+- **Objetivo:** Evitar que la tarjeta de perfil se comprima en móvil y separar la descripción de contraseña de su botón.
+- **Cambios realizados:**
+  - En móvil, la información del perfil se presenta debajo del avatar y ocupa todo el ancho disponible.
+  - Se agregó margen superior al botón «Cambiar contraseña».
+  - Se documentó el ajuste en el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `account.html`, `account.css`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check` finalizaron correctamente.
+
+### [2026-11-16] - fix: mantener secciones admin en navbar de escritorio
+- **Objetivo:** Evitar que al entrar en «Mi cuenta» desaparezcan las opciones de navegación del panel administrativo.
+- **Cambios realizados:**
+  - La navbar de escritorio muestra Resumen, Profesionales, Categorías y Clientes para administradores desde las pantallas del panel y desde «Mi cuenta».
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `navbar.html`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: alinear etiquetas de filtros en escritorio
+- **Objetivo:** Alinear a la izquierda los textos «Filtrar por» y «Ordenar por» respecto del primer control en los listados administrativos.
+- **Cambios realizados:**
+  - En pantallas de escritorio, los grupos de filtros y ordenamiento alinean su etiqueta y control desde el borde izquierdo; la disposición móvil se mantiene.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** estilos de los listados de profesionales, clientes y categorías, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: mostrar footer en secciones de administración
+- **Objetivo:** Reutilizar el footer informativo compartido en todas las rutas del panel administrativo.
+- **Cambios realizados:**
+  - El footer compartido deja de ocultarse en `/admin`; la navegación entre secciones sigue a cargo de las navbars.
+  - Se quitó del componente raíz el estado de ruta que solo se usaba para ocultar el footer.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `app.html`, `app.ts`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: aclarar filtros y alinear acciones de listados admin
+- **Objetivo:** Hacer más explícitos los criterios de filtrado y simplificar los encabezados de profesionales y clientes.
+- **Cambios realizados:**
+  - Cada filtro visible indica su criterio y queda alineado a la izquierda también en móvil.
+  - Se quitaron los contadores de profesionales y clientes de sus encabezados.
+  - Los botones para crear profesionales y categorías quedan alineados a la izquierda.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** templates y estilos de profesionales, clientes y categorías, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: simplificar búsqueda y alinear controles admin
+- **Objetivo:** Evitar acciones duplicadas de limpieza y unificar la ubicación de filtros y ordenamiento en los listados administrativos.
+- **Cambios realizados:**
+  - Se retiraron los botones «Limpiar búsqueda/filtros» de los listados.
+  - El texto de búsqueda ahora se borra con una «×» accesible dentro del campo y conserva los filtros seleccionados.
+  - Filtros y ordenamiento quedan alineados a la izquierda en móvil y escritorio; el ordenamiento de categorías usa una fila propia.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** templates, estilos y lógica de búsqueda de profesionales, clientes y categorías, estilos globales, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: unificar diálogos y acciones de confirmación
+- **Objetivo:** Aplicar el mismo tamaño, superficie, paleta y orden de acciones en todos los diálogos de la aplicación.
+- **Cambios realizados:**
+  - Se centralizó el ancho de los diálogos en una configuración compartida y se igualaron las superficies con tokens de tema.
+  - Los botones de los pies de diálogo tienen el mismo ancho; en pares, la acción secundaria va a la izquierda y la confirmación a la derecha, incluso en móvil.
+  - Se diferenciaron las acciones primarias, secundarias y destructivas; la cancelación de solicitudes ahora ofrece «Volver» como acción secundaria.
+  - Se actualizaron la [GUÍA-VISUAL.md](./GUÍA-VISUAL.md) y el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** configuración compartida de diálogos, templates y estilos de activación, solicitudes, administración, confirmaciones, términos, estilos globales y documentación.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: ajustar skeletons y filtros de solicitudes
+- **Objetivo:** Hacer que la carga de solicitudes represente las tarjetas reales y homogeneizar la presentación de filtros y ordenamiento.
+- **Cambios realizados:**
+  - Los skeletons de actualización reflejan campos y acciones de las solicitudes visibles, incluyendo descripción, dirección, mapa, motivo de cierre y calificación cuando corresponda.
+  - Se ordenan las solicitudes por fecha del turno, de la más reciente a la más antigua o al revés.
+  - Las etiquetas de filtro especifican categoría/estado, los controles se alinean a la izquierda y el orden queda en una fila separada; la búsqueda se limpia con una «×».
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `my-requests.html`, `my-requests.css`, `my-requests.ts`, `shared/skeleton-list/`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: ocultar ingreso en footer con sesión activa
+- **Objetivo:** No ofrecer el enlace «Ingresar» del footer a usuarios que ya iniciaron sesión.
+- **Cambios realizados:**
+  - El footer compartido consulta el estado de autenticación y muestra «Ingresar» solo cuando no hay una sesión activa.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `shared/footer/footer.ts`, `shared/footer/footer.html`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó sin errores ni advertencias; `git diff --check` también pasó.
+
+### [2026-11-16] - fix: igualar altura de acciones de navbar
+- **Objetivo:** Dar el mismo tamaño vertical al control de tema, botones de acceso y menú de usuario.
+- **Cambios realizados:**
+  - El control de tema, «Ingresar», «Crear cuenta», notificaciones y el desplegable del usuario comparten una altura de `2.75rem`.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `shared/navbar/navbar.css`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-16] - feat: actualizar contenido de la landing
+- **Objetivo:** Presentar de forma más clara el flujo actual de Vincula-UP y mejorar el acceso inicial desde móviles.
+- **Cambios realizados:**
+  - Se renovaron los mensajes principales para explicar la búsqueda por oficio y disponibilidad, los perfiles incorporados por la Universidad y la gestión de solicitudes, chat y calificaciones.
+  - Se agregó un resumen de beneficios en el hero y se precisaron los pasos de solicitud y activación del perfil.
+  - Los dos CTA principales tienen el mismo ancho y quedan en una fila con espacio entre ellos, también en móvil.
+  - Se actualizaron las notas de uso del [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/home/home.html`, `home.css`, `home.ts`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-19] - fix: mantener el icono GPS al detectar ubicación
+- **Objetivo:** Evitar que el icono del botón «Mi ubicación» desaparezca y sea reemplazado por un punto durante la detección.
+- **Cambios realizados:** El botón conserva siempre el icono `location-crosshairs`, incluso mientras se detecta la ubicación.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.html` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-19] - fix: recuperar detección aproximada de ubicación en activación
+- **Objetivo:** Evitar que Chromium descarte ubicaciones válidas de baja precisión durante la activación del perfil.
+- **Cambios realizados:**
+  - Se aceptan coordenadas válidas con precisión mayor a 100 m y se informa el margen aproximado.
+  - Si falla la solicitud de alta precisión, se reintenta con baja precisión; si el usuario denegó el permiso, no se hace el reintento.
+  - Se actualizó la especificación del flujo de geolocalización.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/activation/activation.ts`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-19] - fix: importar CA de desarrollo en Chromium
+- **Objetivo:** Corregir el script Linux, que instalaba la CA en el store del sistema pero no en la base NSS que Chromium/Chrome pueden usar.
+- **Cambios realizados:**
+  - El script crea la base NSS de Chromium si hace falta e importa/reemplaza `VinculaUP-CA` con confianza para TLS.
+  - La instalación de `libnss3-tools` ya no falla silenciosamente si `certutil` falta.
+  - Se actualizó la documentación para indicar cómo reiniciar Chromium y verificar el dominio local.
+- **Archivos modificados:** `scripts/linux-macos/import-ca.sh`, `README.md`, `MANUAL.md`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `bash -n scripts/linux-macos/import-ca.sh`, `git diff --check`, validación de la cadena y hostname con OpenSSL, y apertura exitosa de `https://vincula-up.local` en Chromium headless.
+
+### [2026-11-18] - fix: ajustar ancho y alineación de acciones en solicitudes
+- **Objetivo:** Mantener alineado a la derecha el botón de chat cuando es la única acción y expandir a toda la fila cualquier otra acción individual en las tarjetas de solicitudes.
+- **Cambios realizados:**
+  - El botón único de chat permanece en la columna derecha; cualquier otro botón único ocupa ambas columnas.
+  - Los skeletons de solicitudes con una acción reflejan el ancho completo de la fila.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/my-requests/my-requests.css`, `frontend/vincula-up-web/src/app/shared/skeleton-list/skeleton-list.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-18] - fix: expandir botón único de chat en solicitudes
+- **Objetivo:** Aplicar el ancho completo de fila a cualquier botón único de una tarjeta, incluido «Ir al chat».
+- **Cambios realizados:** Se eliminó la excepción que mantenía el botón de chat en la columna derecha.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/my-requests/my-requests.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-18] - fix: diferenciar acciones y reforzar hover en solicitudes
+- **Objetivo:** Distinguir la acción primaria de la secundaria en las tarjetas de solicitudes y hacer más visibles los hover en modo oscuro.
+- **Cambios realizados:**
+  - «Actualizar estado» usa el estilo primario sólido, mientras «Ir al chat» conserva el estilo secundario.
+  - En modo oscuro, los hover de las acciones en las tarjetas resaltan el borde coral; el botón secundario también cambia el color del texto.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/my-requests/my-requests.html`, `my-requests.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-16] - feat: añadir hover a botones y tarjetas de landing
+- **Objetivo:** Hacer más perceptibles las interacciones de botones y tarjetas en la landing.
+- **Cambios realizados:**
+  - Los CTA principales y las tarjetas finales ahora transicionan suavemente sus colores al pasar el puntero o recibir foco.
+  - La tarjeta coral mantiene el contraste de texto y usa el tono de hover de la paleta.
+  - Se desactivan las transiciones si el sistema solicita reducir movimiento.
+  - Se documentó el comportamiento en el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/home/home.css`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-16] - feat: dar más vida visual a la landing
+- **Objetivo:** Equilibrar el contenido textual de la landing con elementos visuales vinculados al flujo real.
+- **Cambios realizados:**
+  - Se reemplazó el panel de texto repetitivo del hero por una ilustración responsive de búsqueda por oficio, con iconografía y categorías de ejemplo.
+  - Se añadieron iconos a los pasos del recorrido y a las garantías de la plataforma, además de un acceso directo de activación en la sección para egresados.
+  - Se mantuvieron colores del sistema y la guía de interacción: el movimiento decorativo es estático y las transiciones de hover cambian color.
+  - Se actualizó el [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/home/home.html`, `home.css`, `home.ts`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-16] - feat: animar ilustraciones con carrusel en landing
+- **Objetivo:** Hacer más dinámica la portada con escenas ilustradas y animaciones al recorrer el contenido.
+- **Cambios realizados:**
+  - El hero muestra tres escenas visualmente diferenciadas: una búsqueda de oficio, una ficha de profesional y una conversación de coordinación.
+  - El carrusel avanza automáticamente, permite navegación manual y se detiene mientras recibe foco o puntero.
+  - Se quitó el botón de pausa; permanecen las flechas y los indicadores de navegación.
+  - Se redujo el texto de cada escena y se reemplazaron los detalles repetitivos por elementos gráficos.
+  - Las tres ilustraciones se enmarcaron con un diseño común de teléfono móvil.
+  - Se ajustó la ficha de profesional para que su contenido no se desborde del bisel.
+  - Se animan suavemente las ilustraciones y la transición de cada escena; `prefers-reduced-motion` desactiva animaciones y avance automático.
+  - Las secciones y elementos del recorrido aparecen al entrar en pantalla, con entradas escalonadas para los pasos y tarjetas.
+  - Se respeta `prefers-reduced-motion` también en las animaciones de entrada al desplazarse.
+  - Se actualizaron las instrucciones del [MANUAL.md](./MANUAL.md).
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/home/home.html`, `home.css`, `home.ts`, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` finalizó correctamente; `git diff --check` también pasó.
+
+### [2026-11-19] - fix: evitar desplazamiento lateral al detectar ubicación
+- **Objetivo:** Mantener estable la posición horizontal de la página mientras se bloquea el scroll durante la detección GPS.
+- **Cambios realizados:** Se compensa temporalmente el ancho de la barra de scroll y se restaura el padding original al desbloquear la página.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/request/request.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-19] - fix: evitar desplazamiento lateral al abrir modales
+- **Objetivo:** Evitar que la página cambie de ancho al abrir un diálogo.
+- **Cambios realizados:** Se eliminó una regla global de overflow que anulaba el bloqueo de scroll de Angular CDK y hacía variar el ancho al abrir modales.
+- **Archivos modificados:** `frontend/vincula-up-web/src/styles.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - fix: agregar iconos de instalación PWA
+- **Objetivo:** Proveer los tamaños requeridos por los instaladores PWA y una variante apta para máscaras adaptables.
+- **Cambios realizados:** Se agregaron iconos PNG de 192×192 y 512×512 en variantes `any` y `maskable`, con el fondo coral y la V blanca de la marca; el manifest ahora declara los cuatro recursos y el manual documenta su uso.
+- **Archivos modificados:** `frontend/vincula-up-web/public/manifest.webmanifest`, los cuatro iconos PNG, `MANUAL.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build`, validar que los cuatro archivos tengan el tamaño declarado y `git diff --check`.
+
+### [2026-11-19] - fix: volver al inicio desde errores de Keycloak
+- **Objetivo:** Dar una salida visible cuando Keycloak detiene el inicio de sesión por un conflicto de sesión u otro error.
+- **Cambios realizados:** Se agregó una plantilla de error del tema con un botón destacado que vuelve a la URL de Vincula-UP, junto con su texto localizado y estilo.
+- **Archivos modificados:** `keycloak/themes/vincula-up/login/error.ftl`, `login/messages/messages_es.properties`, `login/resources/css/vincula-up.css`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** Se provocó un error de autenticación en Keycloak 26.3.3 y se comprobó que la página renderizada muestra el botón con destino `https://vincula-up.local`; `git diff --check` pasó.
+
+### [2026-11-19] - fix: filtrar profesionales sin aceptación y recuperar solicitudes
+- **Objetivo:** Evitar ofrecer profesionales que aún no aceptaron los términos y permitir reutilizar los datos al buscar otro profesional para solicitudes rechazadas o vencidas.
+- **Cambios realizados:**
+  - El BFF filtra esos perfiles de la búsqueda y valida el consentimiento al crear una solicitud, incluso si la lista quedó abierta antes de la aceptación.
+  - «Buscar otro profesional» envía el identificador de la solicitud; el asistente recupera de la API la dirección, categoría, descripción y turno para llegar al paso de elección de profesional.
+  - Se actualizó la especificación de los contratos y del flujo de términos.
+- **Archivos modificados:** `backend/bff-web/src/main/java/com/vinculaup/bff_web/controller/ApiController.java`, `frontend/vincula-up-web/src/app/my-requests/my-requests.html`, `frontend/vincula-up-web/src/app/request/request.ts`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build`, `./mvnw clean compile` en `backend/bff-web` y `git diff --check`.
+
+### [2026-11-19] - fix: volver al inicio en todas las pantallas de Keycloak
+- **Objetivo:** Dar una salida directa a Vincula-UP desde cualquier pantalla del tema de acceso de Keycloak.
+- **Cambios realizados:** Se agregó «Volver al inicio» al pie común del tema para que esté disponible también en formularios de acceso, registro, recuperación y errores. Se quitó el botón duplicado de la plantilla de error; el destino usa `vinculaUpAppUrl`.
+- **Archivos modificados:** `keycloak/themes/vincula-up/login/footer.ftl`, `login/error.ftl`, `login/messages/messages_es.properties`, `login/resources/css/vincula-up.css`, `login/theme.properties`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** En Keycloak local, el inicio de sesión renderizó el enlace con HTTP 200 y la respuesta de error también lo incluyó en el pie compartido. Registro y recuperación usan el mismo `registrationLayout`; `git diff --check`.
+
+### [2026-11-19] - ui: intercambiar carrusel y texto en la landing
+- **Objetivo:** Dar prioridad visual al carrusel y ubicarlo a la izquierda del texto en pantallas grandes.
+- **Cambios realizados:** Se invirtieron las áreas de la grilla del hero desde 1024 px; en móvil se mantiene primero el texto y luego el carrusel. Se ajustaron las direcciones de entrada de ambos bloques.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/home/home.html`, `frontend/vincula-up-web/src/app/home/home.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - fix: restringir listado de profesionales sin términos
+- **Objetivo:** Asegurar que el buscador público nunca muestre profesionales que no aceptaron los términos.
+- **Cambios realizados:** El parámetro `todos=true` ahora requiere rol `ADMIN`; las consultas públicas siempre aplican el filtro de aceptación. Se añadieron pruebas para el listado público y el rechazo del parámetro administrativo sin autenticación.
+- **Archivos modificados:** `backend/bff-web/src/main/java/com/vinculaup/bff_web/controller/ApiController.java`, `backend/bff-web/src/test/java/com/vinculaup/bff_web/controller/ApiControllerTest.java`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `cd backend/bff-web && ./mvnw test`, `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - fix: tolerar el arranque en frío de Keycloak
+- **Objetivo:** Evitar que Compose declare Keycloak unhealthy durante la inicialización de Quarkus y las migraciones iniciales de PostgreSQL.
+- **Cambios realizados:** Se amplió `healthcheck.start_period` de 60 a 180 segundos y se documentó cómo iniciar los servicios que quedaron pendientes tras un primer arranque lento.
+- **Archivos modificados:** `docker-compose.yml`, `MANUAL.md`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** Revisar el healthcheck configurado, `docker compose config --quiet` y `git diff --check`.
+
+### [2026-11-20] - ui: actualizar listados automáticamente y ocultar indicadores sin datos
+- **Objetivo:** Mantener al día las solicitudes, los clientes, los profesionales y las categorías, y evitar tarjetas de resumen sin información.
+- **Cambios realizados:** Se agregó un mecanismo compartido de actualización cada 30 segundos y al completarse cambios relacionados desde la aplicación. La tasa de concreción se muestra solo si existen solicitudes y la satisfacción promedio solo si hay valoraciones.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/core/services/data-refresh.service.ts`, `frontend/vincula-up-web/src/app/core/services/api.service.ts`, los listados y el resumen del panel de administración, `frontend/vincula-up-web/src/app/my-requests/my-requests.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - ui: mostrar mensaje cuando no hay solicitudes
+- **Objetivo:** Informar claramente cuando el listado está vacío, tanto para profesionales como para clientes.
+- **Cambios realizados:** Se agregó un estado vacío accesible que indica si todavía no se recibieron o no se enviaron solicitudes.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/my-requests/my-requests.html` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - ui: unificar el logo de la aplicación con el favicon
+- **Objetivo:** Mostrar en los encabezados y demás espacios de marca de la aplicación el mismo isotipo que se usa como favicon.
+- **Cambios realizados:** Se reemplazaron las marcas tipográficas por el SVG del favicon en la navegación, acceso, pantallas de carga y pie de página, conservando el tamaño y las animaciones existentes.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/shared/navbar/navbar.html`, `frontend/vincula-up-web/src/app/sign-in/sign-in.html`, `frontend/vincula-up-web/src/app/shared/auth-loading/auth-loading.html`, `frontend/vincula-up-web/src/app/shared/loading-screen/loading-screen.ts`, `frontend/vincula-up-web/src/app/shared/footer/footer.html`, `frontend/vincula-up-web/src/styles.css`, `frontend/vincula-up-web/src/app/shared/footer/footer.css` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-20] - feat: permitir editar disponibilidad desde Mi cuenta
+- **Objetivo:** Dar al profesional una sección para consultar y actualizar sus días y horarios de atención desde Mi cuenta.
+- **Cambios realizados:** Se agregó la carga del perfil propio y sus horarios, una vista semanal editable por día con validación de rangos, confirmación antes de guardar y mensajes de error/éxito. Se reutiliza el endpoint existente de disponibilidad.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/account/account.ts`, `frontend/vincula-up-web/src/app/account/account.html`, `frontend/vincula-up-web/src/app/account/account.css`, `frontend/vincula-up-web/src/app/core/services/api.service.ts` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check`.
+
+### [2026-11-21] - fix: simplificar rol de usuario y carga de solicitudes
+- **Objetivo:** Retirar el rol visible del menú de usuario en la navbar y eliminar la doble animación durante los estados de carga del formulario de solicitud.
+- **Cambios realizados:** Se quitó la etiqueta secundaria de rol del disparador del menú y se eliminó la barra de progreso lineal del overlay de solicitud, conservando el indicador circular único.
+- **Archivos modificados:** `frontend/vincula-up-web/src/app/shared/navbar/navbar.html`, `frontend/vincula-up-web/src/app/shared/navbar/navbar.ts`, `frontend/vincula-up-web/src/app/shared/navbar/navbar.css`, `frontend/vincula-up-web/src/app/request/request.html`, `frontend/vincula-up-web/src/app/request/request.css`, `README.md`, `MANUAL.md`, `ESPECIFICACION.md`, `GUÍA-VISUAL.md`, `MVP Grupo 8- DACS.md` y `WALKTHROUGH.md`.
+- **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check` exitosos.
+- **Especificación:** Sin cambios en rutas, endpoints, contratos de API ni modelos de datos. Se documentó la identidad compacta de la navbar y el indicador único de carga.
+
+### [2026-12-08] - fix: generar certificados TLS localmente
+- **Objetivo:** Evitar versionar claves TLS y eliminar la instalación automática de una CA de desarrollo en el equipo.
+- **Cambios realizados:** `deploy.sh` genera certificados locales si faltan, sin importar la CA; `nginx/certs/` queda ignorada por Git y Docker y los certificados anteriores se retiran del árbol actual. Nginx usa los archivos solo mediante bind-mount. README, manual y especificación indican que importar la CA es una decisión manual y advierten que la CA previa permanece en el historial Git.
+- **Archivos modificados:** `.gitignore`, `.dockerignore`, `nginx/Dockerfile`, `nginx/certs/`, `scripts/deploy.sh`, `scripts/linux-macos/generate-certs.sh`, `README.md`, `MANUAL.md`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `bash -n` de los scripts; generación temporal validada con `openssl verify`, comprobación del SAN y permisos de la clave; `git check-ignore --no-index` y `git diff --check`.

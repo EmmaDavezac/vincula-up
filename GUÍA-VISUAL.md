@@ -88,6 +88,19 @@ El hover **solo cambia color** (`background-color`, `border-color`, `color`). Nu
 | Chips, badges, estados | `999px` (píldora) | Excepción documentada: son etiquetas, no botones |
 | Avatar | `999px` | Círculo |
 
+### Diálogos
+
+- Todos los diálogos de Angular Material usan la configuración compartida
+  `VU_DIALOG_SIZE`: ancho máximo de `40rem` y margen adaptable en móvil.
+- La superficie usa siempre `--surface-card`, borde `--line`, texto `--ink` y
+  radio de `1rem`, con la misma sombra en tema claro y oscuro.
+- En pies de acciones, el botón secundario va primero y el botón principal o de
+  confirmación queda siempre a la derecha. Si hay dos acciones, ocupan el mismo
+  ancho con un espacio entre ellas, también en móvil.
+- El primario usa `.vu-btn--ink` (o `.vu-btn--danger` para confirmar una acción
+  destructiva); el secundario usa `.vu-btn--outline`. Los diálogos informativos
+  que requieren una única acción pueden mostrar solo el botón primario.
+
 ---
 
 ## 4. Barra inferior de móvil
@@ -107,7 +120,19 @@ El alto de la barra vive en el token `--tabbar-h` y lo comparten la barra (que l
 
 ---
 
-## 6. Documentos relacionados
+## 6. Estados de carga
+
+- Los estados bloqueantes deben informar qué operación está ocurriendo con un
+  mensaje breve y, cuando corresponda, un detalle contextual.
+- La solución reutilizable para carga usa un indicador circular único.
+- No se combinan un spinner circular y una barra de progreso lineal para el
+  mismo estado de carga.
+- Las animaciones deben respetar `prefers-reduced-motion`; en ese modo se
+  desactiva la animación sin eliminar el mensaje ni el bloque de carga.
+
+---
+
+## 7. Documentos relacionados
 
 - [`AGENTS.md`](AGENTS.md): reglas de comportamiento, Git y convenciones (incluye obligación de respetar esta guía visual).
 - [`ESPECIFICACION.md`](ESPECIFICACION.md) §17 y Anexo C: detalle técnico de tokens, tipografía, radios, sombras y tema claro/oscuro.

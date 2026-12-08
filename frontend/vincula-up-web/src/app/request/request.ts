@@ -1,14 +1,14 @@
 import { AfterViewInit, Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { catchError, of } from 'rxjs';
 import { ApiService, GpsPosition } from '../core/services/api.service';
 import { AuthService } from '../core/services/auth.service';
 import { DirectoryService } from '../core/services/directory.service';
 import { RequestService } from '../core/services/request.service';
 import { Professional, ProfessionalAvailability } from '../core/models/professional';
-import { emptyServiceRequest } from '../core/models/service-request';
+import { emptyServiceRequest, ServiceRequest } from '../core/models/service-request';
 import { VuAvatar } from '../shared/avatar/avatar';
 import { VuConfirm } from '../shared/confirm/confirm';
 import { VuIcon } from '../shared/icon/icon';
@@ -62,6 +62,8 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 	templateUrl: './request.html',
 })
 export class Request implements OnInit, AfterViewInit {
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly directoryService = inject(DirectoryService);
   private readonly requestService = inject(RequestService);
   private readonly api = inject(ApiService);
@@ -109,6 +111,7 @@ readonly filteredSpecialties = computed(() => {
   readonly geolocationPermission = signal<PermissionState | 'unknown'>('unknown');
 
   private suggestionTimer: ReturnType<typeof setTimeout> | null = null;
+  private automaticLocationAttempted = false;
 
   readonly address = signal('');
   readonly gpsPosition = signal<GpsPosition | null>(null);
@@ -126,6 +129,9 @@ readonly filteredSpecialties = computed(() => {
    * todavía no tiene ningún técnico asignado.
    */
   readonly catalogoEspecialidades = signal<string[]>([]);
+  private readonly especialidadesPorId = signal<Record<string, string>>({});
+  private solicitudParaReintentar: ServiceRequest | null = null;
+  private solicitudReintentoSolicitada: string | null = null;
 
   
   /** Especialidades de un profesional, con respaldo en su especialidad única. */
@@ -203,10 +209,29 @@ readonly filteredSpecialties = computed(() => {
   if (this.reverseGeocoding()) return 'Buscando la dirección del punto…';
   return null;
 });
+  readonly bloqueoActivo = computed(() => this.bloqueo() !== null);
+  readonly bloqueoDetalle = computed(() => {
+    if (this.enviandoSolicitud()) return 'Estamos validando el turno y enviando los datos al profesional.';
+    if (this.location().detecting) return 'Buscando la mejor lectura disponible del GPS.';
+    if (this.gpsLoading()) return 'Estamos verificando la dirección ingresada.';
+    if (this.reverseGeocoding()) return 'Estamos obteniendo el nombre asociado al punto elegido.';
+    return '';
+  });
   readonly confirmandoSalida = signal(false);
   private resolverGuardSalida: ((permitir: boolean) => void) | null = null;
 
 private readonly destroyRef = inject(DestroyRef);
+private locationWatchId: number | null = null;
+private locationWatchTimeout: ReturnType<typeof setTimeout> | null = null;
+private scrollLockSnapshot: {
+  scrollY: number;
+  htmlOverflow: string;
+  bodyPosition: string;
+  bodyTop: string;
+  bodyWidth: string;
+  bodyOverflow: string;
+  bodyPaddingRight: string;
+} | null = null;
 private readonly ahora = signal(new Date());
 private readonly MIN_ANTICIPACION_MIN = 60;
 readonly DIAS_VISIBLES = 14;
@@ -351,6 +376,27 @@ elegirHorario(id: string): void {
   constructor() {
     const timer = setInterval(() => this.ahora.set(new Date()), 60_000);
 this.destroyRef.onDestroy(() => clearInterval(timer));
+    this.route.queryParamMap.subscribe((params) => {
+      const requestId = params.get('reintentar');
+      if (requestId && requestId !== this.solicitudReintentoSolicitada) {
+        this.solicitudReintentoSolicitada = requestId;
+        this.loadRequestToRetry(requestId);
+      }
+    });
+    this.destroyRef.onDestroy(() => {
+      if (this.locationWatchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(this.locationWatchId);
+      }
+      if (this.locationWatchTimeout !== null) {
+        clearTimeout(this.locationWatchTimeout);
+      }
+      this.unlockPageScroll();
+    });
+    effect((onCleanup) => {
+      if (!this.bloqueoActivo()) return;
+      this.lockPageScroll();
+      onCleanup(() => this.unlockPageScroll());
+    });
     this.loadAllProfessionals();
     this.loadCatalogoEspecialidades();
 
@@ -503,6 +549,7 @@ this.destroyRef.onDestroy(() => clearInterval(timer));
 
 
   retryDetectLocation(): void {
+    if (this.location().detecting || this.locationWatchId !== null) return;
     if (typeof window !== 'undefined' && !window.isSecureContext && window.location.hostname !== 'localhost') {
       this.toast.error('El navegador solo permite compartir la ubicación en una conexión segura. Usá HTTPS o ingresá la dirección manualmente.');
       return;
@@ -512,73 +559,174 @@ this.destroyRef.onDestroy(() => clearInterval(timer));
       return;
     }
     this.location.set({ ...this.location(), detecting: true, editing: false });
+    this.lockPageScroll();
 
-    // Umbral de precisión aceptable en metros. El GPS tarda algunos segundos en
-    // fijar satélites; con watchPosition esperamos hasta tener una lectura buena
-    // o agotar el tiempo máximo (12 s).
-    const ACCURACY_THRESHOLD_M = 80;
+    const MAX_ACCEPTABLE_ACCURACY_M = 80;
     const MAX_WAIT_MS = 12000;
 
     try {
-      let watchId: number | null = null;
-      let resolved = false;
-      const deadline = setTimeout(() => {
-        // Si no llegó una lectura precisa a tiempo, cancelamos el watch.
-        // La última posición recibida ya fue aplicada (si hubo alguna).
-        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      }, MAX_WAIT_MS);
+      let bestPosition: GeolocationPosition | null = null;
+      let lastError: GeolocationPositionError | undefined;
+      let completed = false;
+      let lastAppliedAccuracy = Number.POSITIVE_INFINITY;
+      let applyRevision = 0;
+      const clearTracking = (): void => {
+        if (this.locationWatchTimeout !== null) {
+          clearTimeout(this.locationWatchTimeout);
+          this.locationWatchTimeout = null;
+        }
+        if (this.locationWatchId !== null) {
+          navigator.geolocation.clearWatch(this.locationWatchId);
+          this.locationWatchId = null;
+        }
+      };
+      const fail = (error?: GeolocationPositionError): void => {
+        this.location.set({ ...this.location(), detecting: false });
+        this.unlockPageScroll();
+        this.toast.error(error
+          ? this.mensajeErrorGeolocalizacion(error)
+          : 'No pudimos obtener una ubicación. Activá los servicios de ubicación o ingresá la dirección manualmente.');
+      };
+      const keepBestPosition = (position: GeolocationPosition): void => {
+        const { latitude, longitude, accuracy } = position.coords;
+        if (
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude) ||
+          !Number.isFinite(accuracy) ||
+          Math.abs(latitude) > 90 ||
+          Math.abs(longitude) > 180 ||
+          accuracy <= 0
+        ) {
+          return;
+        }
+        if (!bestPosition || position.coords.accuracy < bestPosition.coords.accuracy) {
+          bestPosition = position;
+        }
+      };
+      const applyPosition = (position: GeolocationPosition): void => {
+        const { latitude, longitude, accuracy } = position.coords;
+        if (
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude) ||
+          !Number.isFinite(accuracy) ||
+          Math.abs(latitude) > 90 ||
+          Math.abs(longitude) > 180 ||
+          accuracy <= 0
+        ) {
+          fail();
+          return;
+        }
+        if (accuracy >= lastAppliedAccuracy) return;
+        lastAppliedAccuracy = accuracy;
+        const revision = ++applyRevision;
+        const fallbackName = `Ubicación GPS (precisión aproximada: ±${Math.round(accuracy)} m)`;
+        void this.reverseGeocode(latitude, longitude, fallbackName, 5000).then((name) => {
+          if (revision !== applyRevision) return;
+          this.aplicarUbicacionDetectada(latitude, longitude, name);
+          this.unlockPageScroll();
+        });
+      };
+      const finish = (position: GeolocationPosition | null, error?: GeolocationPositionError): void => {
+        if (completed) return;
+        completed = true;
+        clearTracking();
 
-      watchId = navigator.geolocation.watchPosition(
-        async (position) => {
-          const { latitude, longitude, accuracy } = position.coords;
+        const finalPosition = position ?? bestPosition;
+        if (finalPosition) {
+          applyPosition(finalPosition);
+          return;
+        }
+        if (error && error.code === error.PERMISSION_DENIED) {
+          fail(error);
+          return;
+        }
 
-          // Siempre mostramos la primera lectura para dar feedback rápido al usuario,
-          // pero seguimos observando hasta lograr precisión suficiente.
-          if (!resolved) {
-            resolved = true;
-            const name = await this.reverseGeocode(latitude, longitude);
-            this.aplicarUbicacionDetectada(latitude, longitude, name);
+        try {
+          navigator.geolocation.getCurrentPosition(
+            (fallbackPosition) => applyPosition(fallbackPosition),
+            (fallbackError) => fail(fallbackError),
+            { timeout: 20000, maximumAge: 60000, enableHighAccuracy: false },
+          );
+        } catch {
+          fail(error);
+        }
+      };
+
+      this.locationWatchTimeout = setTimeout(() => finish(bestPosition, lastError), MAX_WAIT_MS);
+      this.locationWatchId = navigator.geolocation.watchPosition(
+        (position) => {
+          if (completed) return;
+          keepBestPosition(position);
+          if (bestPosition === position) {
+            applyPosition(position);
           }
-
-          if (accuracy <= ACCURACY_THRESHOLD_M) {
-            // Precisión aceptable: dejamos de observar y refinamos si cambió.
-            clearTimeout(deadline);
-            navigator.geolocation.clearWatch(watchId!);
-            watchId = null;
-            const name = await this.reverseGeocode(latitude, longitude);
-            this.aplicarUbicacionDetectada(latitude, longitude, name);
+          if (position.coords.accuracy <= MAX_ACCEPTABLE_ACCURACY_M) {
+            finish(bestPosition, undefined);
           }
         },
         (error) => {
-          clearTimeout(deadline);
-          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-          if (!resolved) {
-            if (error.code === error.TIMEOUT || error.code === error.POSITION_UNAVAILABLE) {
-              // Fallback con baja precisión (IP/WiFi)
-              navigator.geolocation.getCurrentPosition(
-                async (pos) => {
-                  const { latitude, longitude } = pos.coords;
-                  const name = await this.reverseGeocode(latitude, longitude);
-                  this.aplicarUbicacionDetectada(latitude, longitude, name);
-                },
-                (fallbackError) => {
-                  this.location.set({ ...this.location(), detecting: false });
-                  this.toast.error(this.mensajeErrorGeolocalizacion(fallbackError));
-                },
-                { timeout: 20000, maximumAge: 60000, enableHighAccuracy: false },
-              );
-              return;
-            }
-            this.location.set({ ...this.location(), detecting: false });
-            this.toast.error(this.mensajeErrorGeolocalizacion(error));
-          }
+          lastError = error;
+          finish(bestPosition, error);
         },
-        { timeout: 15000, maximumAge: 0, enableHighAccuracy: true },
+        { timeout: MAX_WAIT_MS, maximumAge: 0, enableHighAccuracy: true },
       );
     } catch {
+      if (this.locationWatchId !== null) {
+        navigator.geolocation.clearWatch(this.locationWatchId);
+        this.locationWatchId = null;
+      }
+      if (this.locationWatchTimeout !== null) {
+        clearTimeout(this.locationWatchTimeout);
+        this.locationWatchTimeout = null;
+      }
       this.location.set({ ...this.location(), detecting: false });
+      this.unlockPageScroll();
       this.toast.error('El navegador no pudo iniciar la geolocalización. Ingresá la dirección manualmente.');
     }
+  }
+
+  private lockPageScroll(): void {
+    if (this.scrollLockSnapshot || typeof document === 'undefined') return;
+
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollY = window.scrollY;
+    this.scrollLockSnapshot = {
+      scrollY,
+      htmlOverflow: html.style.overflow,
+      bodyPosition: body.style.position,
+      bodyTop: body.style.top,
+      bodyWidth: body.style.width,
+      bodyOverflow: body.style.overflow,
+      bodyPaddingRight: body.style.paddingRight,
+    };
+
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+    const currentPaddingRight = Number.parseFloat(window.getComputedStyle(body).paddingRight) || 0;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.width = '100%';
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${currentPaddingRight + scrollbarWidth}px`;
+    }
+  }
+
+  private unlockPageScroll(): void {
+    const snapshot = this.scrollLockSnapshot;
+    if (!snapshot || typeof document === 'undefined') return;
+    this.scrollLockSnapshot = null;
+
+    const html = document.documentElement;
+    const body = document.body;
+    html.style.overflow = snapshot.htmlOverflow;
+    body.style.position = snapshot.bodyPosition;
+    body.style.top = snapshot.bodyTop;
+    body.style.width = snapshot.bodyWidth;
+    body.style.overflow = snapshot.bodyOverflow;
+    body.style.paddingRight = snapshot.bodyPaddingRight;
+    window.scrollTo(0, snapshot.scrollY);
   }
 
   private aplicarUbicacionDetectada(latitude: number, longitude: number, name: string): void {
@@ -1147,6 +1295,7 @@ if (!franja || !this.franjaDisponible(this.date(), franja) || !this.trabajaEn(pr
             : null,
       })));
       this.loadingProfessionals.set(false);
+      this.tryRestoreRequest();
     });
   }
 
@@ -1159,11 +1308,123 @@ if (!franja || !this.franjaDisponible(this.date(), franja) || !this.trabajaEn(pr
     this.api.getSpecialtiesMap().pipe(
       catchError(() => of({} as Record<string, string>)),
     ).subscribe((mapa) => {
-      const nombres = Object.values(mapa ?? {})
+      const porId = Object.fromEntries(
+        Object.entries(mapa ?? {}).filter(([, nombre]) => typeof nombre === 'string' && nombre.trim()),
+      );
+      this.especialidadesPorId.set(porId);
+      const nombres = Object.values(porId)
         .map((n) => (n ?? '').trim())
         .filter((n) => n.length > 0);
       this.catalogoEspecialidades.set([...new Set(nombres)].sort((a, b) => a.localeCompare(b, 'es')));
       this.loadingSpecialties.set(false);
+      this.tryRestoreRequest();
+    });
+  }
+
+  private loadRequestToRetry(requestId: string): void {
+    const userId = this.auth.currentUser()?.id;
+    if (!userId) {
+      this.toast.error('No se pudo identificar tu cuenta para recuperar la solicitud.');
+      this.clearRetryQueryParam();
+      return;
+    }
+
+    const keycloakId = this.auth.getKeycloakId();
+    const aliasIds = keycloakId && keycloakId !== userId ? [keycloakId] : [];
+    this.api.getMyRequests(userId, { rol: 'CLIENTE', tipo: 'ENVIADAS', aliasIds }).pipe(
+      catchError((error) => {
+        this.toast.error(this.api.describeError(error, 'No se pudo recuperar la solicitud anterior.'));
+        this.clearRetryQueryParam();
+        return of(null);
+      }),
+    ).subscribe((requests) => {
+      if (!requests) return;
+      const request = requests.find((item) => String(item.id) === requestId);
+      if (!request || (request.status !== 'RECHAZADA' && request.status !== 'VENCIDA')) {
+        this.toast.error('La solicitud no existe o no se puede volver a solicitar.');
+        this.clearRetryQueryParam();
+        return;
+      }
+      this.solicitudParaReintentar = request;
+      this.tryRestoreRequest();
+    });
+  }
+
+  private tryRestoreRequest(): void {
+    const request = this.solicitudParaReintentar;
+    if (!request || this.loadingProfessionals() || this.loadingSpecialties()) return;
+    this.solicitudParaReintentar = null;
+    this.toast.clear();
+
+    const latitude = request.latitude;
+    const longitude = request.longitude;
+    const hasCoordinates = latitude != null && longitude != null
+      && Number.isFinite(latitude) && Number.isFinite(longitude);
+    this.location.set({
+      lat: hasCoordinates ? latitude : null,
+      lng: hasCoordinates ? longitude : null,
+      displayName: request.address,
+      detecting: false,
+      editing: false,
+    });
+    this.locationQuery.set(request.address);
+    this.address.set(request.address);
+    this.pendingLocation.set(hasCoordinates
+      ? { lat: latitude, lng: longitude, displayName: request.address }
+      : null);
+    this.problemSummary.set(request.description ?? '');
+    this.date.set(request.date);
+    this.selectedDay.set(request.date);
+    this.time.set(request.time);
+    this.timeEnd.set(request.timeEnd ?? '');
+    this.selectedProfessional.set(null);
+
+    const specialtyId = request.especialidadId?.toLowerCase();
+    const specialtyFromProfessional = this.allProfessionals()
+      .flatMap((professional) => professional.especialidades ?? [])
+      .find((specialty) => specialty.id.toLowerCase() === specialtyId)?.nombre;
+    const specialty = (specialtyId ? this.especialidadesPorId()[specialtyId] : undefined)
+      ?? specialtyFromProfessional
+      ?? (request.specialty !== 'Servicio técnico' ? request.specialty : '');
+    this.selectedSpecialty.set(specialty || null);
+    this.selectedSlot.set(
+      this.slotOptions.find((slot) => slot.start === request.time
+        && (!request.timeEnd || slot.end === request.timeEnd))?.id ?? '',
+    );
+    this.form.set(emptyServiceRequest({
+      address: request.address,
+      latitude: hasCoordinates ? latitude : null,
+      longitude: hasCoordinates ? longitude : null,
+      description: request.description ?? '',
+    }));
+    if (hasCoordinates) this.updateDistances(latitude, longitude);
+
+    if (!request.address.trim()) {
+      this.cambiarPaso('location');
+    } else if (!specialty) {
+      this.cambiarPaso('specialty');
+      this.toast.error('Se recuperaron los datos de la solicitud, pero no se pudo identificar su especialidad. Elegí la categoría para continuar.');
+    } else if (!this.resumenValido()) {
+      this.cambiarPaso('problem');
+      this.toast.info('Se recuperaron la ubicación, la categoría y el turno. Completá el resumen del problema para continuar.');
+    } else if (!request.date) {
+      this.cambiarPaso('day');
+    } else if (!this.selectedSlot()) {
+      this.cambiarPaso('time');
+      this.toast.info('Se recuperaron los datos de la solicitud. Elegí una franja horaria para continuar.');
+    } else {
+      this.cambiarPaso('professionals');
+      this.toast.info('Se recuperaron los datos de la solicitud. Elegí un profesional para volver a enviarla.');
+    }
+    this.clearRetryQueryParam();
+  }
+
+  private clearRetryQueryParam(): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { reintentar: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
     });
   }
 
@@ -1185,11 +1446,17 @@ if (!franja || !this.franjaDisponible(this.date(), franja) || !this.trabajaEn(pr
   }
 
   /** Geocodificación inversa usando Nominatim (OpenStreetMap, gratuito) */
-  private async reverseGeocode(lat: number, lng: number): Promise<string> {
+  private async reverseGeocode(
+    lat: number,
+    lng: number,
+    fallbackName = 'Tu ubicación',
+    timeoutMs = 8000,
+  ): Promise<string> {
     this.reverseGeocoding.set(true);
     try {
       const res = await fetch(
         `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&accept-language=es&addressdetails=1&zoom=18`,
+        { signal: AbortSignal.timeout(timeoutMs) },
       );
       if (!res.ok) {
         throw new Error('No se pudo consultar el servicio de mapas.');
@@ -1208,9 +1475,10 @@ if (!franja || !this.franjaDisponible(this.date(), franja) || !this.trabajaEn(pr
           return parts.join(', ');
         }
       }
-      return data.display_name || 'Tu ubicación';
+      return data.display_name || fallbackName;
     } catch {
-      return 'Tu ubicación';
+      this.toast.info('No se pudo resolver el nombre exacto de la ubicación. Revisá el punto en el mapa.');
+      return fallbackName;
     } finally {
       this.reverseGeocoding.set(false);
     }

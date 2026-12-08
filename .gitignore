@@ -19,6 +19,10 @@ frontend/**/src/**/*.js
 .env.*
 !.env.example
 
+# Certificados TLS locales y claves privadas
+nginx/certs/*
+!nginx/certs/.gitkeep
+
 # Logs de crash de la JVM generados en desarrollo local
 hs_err_pid*.log
 replay_pid*.log

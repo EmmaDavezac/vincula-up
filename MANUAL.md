@@ -78,7 +78,7 @@ tres reglas de rótulo:
 |---|---|
 | `Nuevo` / `Nueva` | Abre un formulario de alta |
 | `Guardar` | Confirma el envío de un formulario |
-| Verbo de la acción | Todo lo demás ("Desactivar", "Eliminar") |
+| Verbo de la acción | Todo lo demás ("Suspender", "Eliminar") |
 
 **El hover solo cambia el color** (fondo, borde o texto). Ningún botón se levanta,
 escala ni se desplaza: un hover que mueve píxeles empuja el contenido de abajo y
@@ -95,6 +95,63 @@ El alta de un profesional y la de una categoría son **pantallas propias**
 (`/admin/profesionales/nuevo` y `/admin/categorias/nueva`), no un formulario
 abierto encima del listado. Con la grilla cargada, el formulario quedaba arriba de
 veinte tarjetas.
+
+Los listados permiten buscar por texto. En **Profesionales** también se puede
+filtrar por estado y especialidad, y ordenar por nombre de A–Z o Z–A. En
+**Clientes** se filtra por estado y se puede ordenar por actividad o nombre. En
+**Categorías** se ordena el catálogo alfabéticamente en ambos sentidos. Cada filtro
+indica su criterio («Filtrar por estado», «Filtrar por especialidad») y queda
+alineado a la izquierda también en móvil. Los filtros y el ordenamiento se
+presentan en filas separadas, alineadas a la izquierda. La búsqueda se borra con
+una «×» dentro del campo sin cambiar los filtros seleccionados. Se quitaron las
+acciones de «Limpiar búsqueda/filtros», los contadores de profesionales y clientes
+de los encabezados, y los botones para crear registros quedan alineados a la
+izquierda.
+Al cerrar o abandonar la edición del nombre de una categoría se confirma la salida.
+El resumen muestra skeletons con la forma de sus indicadores y paneles mientras
+carga la información.
+En «Mi cuenta», el bloque de perfil ocupa todo el ancho disponible en móvil y la
+acción de cambio de contraseña mantiene separación respecto de su descripción.
+En escritorio, la navbar del administrador mantiene disponibles Resumen,
+Profesionales, Categorías y Clientes incluso al entrar a «Mi cuenta».
+El pie informativo del sitio también se muestra en todas las secciones de
+administración, igual que en el resto de la aplicación.
+El enlace «Ingresar» del pie solo aparece cuando no hay una sesión iniciada.
+En la navbar, el control de tema, los botones «Ingresar» y «Crear cuenta», las
+notificaciones y el menú de usuario comparten la misma altura. Cuando hay una
+sesión iniciada, el menú muestra únicamente el nombre del usuario y su avatar;
+el rol sigue aplicándose internamente a la navegación y a los permisos, sin
+repetirse como una etiqueta visual.
+
+La landing explica el recorrido completo: búsqueda por oficio y disponibilidad,
+solicitud y seguimiento del turno, coordinación por chat y calificación. En
+móvil, sus dos accesos principales comparten la fila con el mismo ancho.
+Los accesos principales y las tarjetas finales tienen transiciones de hover
+por color, respetando la preferencia del sistema para reducir movimiento.
+También presenta una ilustración de búsqueda, pasos con iconografía y señales
+visuales para explicar respaldo, seguridad de la dirección y coordinación.
+El hero incluye un carrusel automático de tres escenas visualmente distintas:
+búsqueda de oficio, perfil profesional y conversación de coordinación. Tiene
+controles manuales para avanzar o retroceder, se detiene mientras se interactúa
+y respeta la preferencia del sistema para reducir movimiento. Las ilustraciones
+usan texto mínimo para mantener el foco en el recorrido visual.
+La escena del chat está presentada dentro de un marco de teléfono para sugerir
+el uso de la app; el mismo marco se aplica a la búsqueda y al perfil profesional.
+Al recorrer la página, las secciones y sus pasos aparecen suavemente en pantalla,
+con movimientos escalonados; también respetan la preferencia de movimiento reducido.
+Las etiquetas de filtros y ordenamiento quedan alineadas a la izquierda, con el
+control correspondiente.
+
+En **Mis solicitudes** y **Solicitudes recibidas**, se puede filtrar por categoría
+y estado, buscar por contraparte o dirección y ordenar por fecha del turno
+(más reciente o más antigua primero). Los controles quedan alineados a la
+izquierda, con el ordenamiento en su propia fila. Al actualizar la lista, los
+skeletons reproducen las secciones presentes en las tarjetas disponibles, como
+dirección, mapa, acciones y calificación.
+
+Al crear una solicitud, los estados de bloqueo muestran un único indicador
+circular con el mensaje y el detalle de la operación. No se muestran indicadores
+circulares y barras lineales simultáneamente.
 
 ### pgAdmin — ver la base de datos
 
@@ -141,9 +198,11 @@ veinte tarjetas.
 
 ### El correo (SMTP)
 
-**Está configurado y verificado.** Con la configuración actual Keycloak envía
-los correos del sitio: el de **recuperación de contraseña** y el de **aviso de
-alta** al profesional que el administrador da de alta en el panel.
+**Está configurado.** Keycloak envía los correos de sus flujos de identidad
+(por ejemplo, recuperación de contraseña y verificación). El BFF utiliza esas
+mismas variables de entorno SMTP para sus avisos de alta de profesionales y de
+cambios de solicitudes. SMTP es un proveedor externo: no es un microservicio del
+sistema ni lo consumen los microservicios de dominio.
 
 > Verificado el **2 de octubre de 2026** con un envío real: se disparó el flujo
 > de "¿Olvidó su contraseña?" desde la pantalla de ingreso y el correo llegó a la
@@ -203,8 +262,9 @@ KEYCLOAK_CONTACTO=vinculaup@gmail.com        # casilla que se muestra en el pie
 
 #### Cómo son los correos
 
-Los dos usan la misma marca: cabecera coral con el logo, ancho de 600 px, tablas
-en vez de flex, estilos en línea y una regla de modo oscuro. El nombre
+Los correos de identidad y de aplicación usan la misma marca: cabecera coral con
+el logo, ancho de 600 px, tablas en vez de flex, estilos en línea y una regla de
+modo oscuro. El nombre
 "Vincula-UP" va **escrito y no solo como imagen**, porque los clientes de correo
 bloquean las imágenes remotas por defecto y un correo cuya única marca es un logo
 bloqueado se ve vacío.
@@ -217,20 +277,22 @@ HTML se ve más sospechoso, no menos.
 |---|---|---|
 | **Correos de Keycloak** (recuperar contraseña, verificar correo) | Tema `vincula-up`: la cabecera y el pie son uno solo para todos. Los textos están aparte, así que cambiar una palabra no rompe el diseño. | Textos: `keycloak/themes/vincula-up/email/messages/messages_es.properties`. Maqueta: `keycloak/themes/vincula-up/email/html/template.ftl` |
 | **Aviso de alta** (lo manda el BFF) | Misma marca, textos propios. | `backend/bff-web/src/main/resources/correos/prerregistro.html` |
+| **Avisos de solicitudes** (los manda el BFF) | Plantillas HTML y texto plano construidas por `NotificacionService`. | `backend/bff-web/src/main/java/com/vinculaup/bff_web/service/NotificacionService.java` |
 
 El contacto y la URL que se imprimen en el pie salen de
 `keycloak/themes/vincula-up/email/theme.properties` (`vinculaUpContacto` y
 `vinculaUpAppUrl`).
 
-> **El aviso de alta es el único que escribe el BFF**, y su maqueta se
-> copia a `/app/correos/` dentro del contenedor en vez de ir en el jar: dentro del
+> **Las notificaciones de alta y de solicitudes las envía el BFF** después de
+> confirmar la operación correspondiente. El envío es best-effort: si SMTP falla,
+> el registro de negocio no se revierte, el error queda en logs y no hay reintento
+> automático ni cola durable. La maqueta de alta se copia a `/app/correos/`
+> dentro del contenedor en vez de ir en el jar: dentro del
 > empaquetado de Spring Boot el recurso no se dejaba resolver. Por eso la ruta
-> está en `MAIL_PLANTILLA`. Si se renombra el archivo hay que actualizar los tres
-> lugares donde aparece la ruta; para eso está el script:
->
-> ```bash
-> python3 scripts/arreglar-ruta-plantilla.py
-> ```
+> está en `MAIL_PLANTILLA`. Si se renombra el archivo, actualizá el valor de
+> `MAIL_PLANTILLA`, el valor por defecto de `mail.plantilla` en
+> `backend/bff-web/src/main/java/com/vinculaup/bff_web/service/NotificacionService.java`
+> y el origen del `COPY` en `backend/bff-web/Dockerfile`.
 
 > **Una trampa de Keycloak:** en las plantillas de correo no se puede usar
 > `${algo?html}`. Keycloak 26 compila FreeMarker con el auto-escape prendido y lo
@@ -246,6 +308,12 @@ python3 scripts/generate-logo.py
 
 Si cambia la marca hay que correr ese script **y** rehacer `favicon.svg`,
 `favicon.ico` y `apple-touch-icon.png`.
+
+La PWA declara en `public/manifest.webmanifest` iconos PNG de 192×192 y 512×512
+para uso normal y para máscaras adaptables (`maskable`). Estos cuatro archivos
+(`icon-192.png`, `icon-512.png`, `icon-maskable-192.png` e
+`icon-maskable-512.png`) deben conservar el fondo coral y la V blanca; el
+`logo-cuadrado.png` oscuro no se usa como icono de instalación.
 
 ### BFF API (para depurar)
 
@@ -275,7 +343,9 @@ curl -s -H "Authorization: Bearer $TOKEN" http://localhost:9001/api/usuarios
 Con `SEMBRAR_DEMO=true` (por defecto) se siembran las 3 cuentas de prueba (con
 su rol), 6 especialidades, un profesional de ejemplo con disponibilidad, y **4
 solicitudes en distintos estados** (pendiente, aceptada con chat, completada y
-calificada, rechazada) para que los listados no se vean vacíos.
+calificada, rechazada) para que los listados no se vean vacíos. En las solicitudes
+reales, el profesional informa cuando está en camino y cuando realizó el trabajo;
+el cliente confirma para completar y calificar.
 
 > Las **solicitudes** solo se siembran si el profesional de ejemplo tiene su
 > cuenta resuelta. Es automático: al sembrar las cuentas, `ms-profesionales`
@@ -379,31 +449,31 @@ antes de dejar el BFF disponible. El bootstrap manual no forma parte del flujo n
 
 ## Certificados TLS
 
-`nginx/certs/` contiene una **CA de desarrollo auto-firmada** y un certificado
-de servidor válido hasta **diciembre de 2028**. Los certificados fueron generados
-directamente con **OpenSSL**.
-
-Si necesitaras regenerarlos (por vencimiento o para una CA propia), se ejecutan
-los siguientes comandos OpenSSL estándar dentro de `nginx/certs/`:
+Los certificados TLS se generan en cada equipo dentro de `nginx/certs/` y esa
+carpeta está excluida de Git y del contexto de build de Docker. En Linux/macOS:
 
 ```bash
-# 1. CA
-openssl genrsa -out ca.key 2048
-openssl req -x509 -new -nodes -key ca.key -sha256 -days 825 -out ca.crt -subj "/CN=VinculaUP-CA" \
-  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
-
-# 2. Servidor
-openssl genrsa -out server.key 2048
-openssl req -new -key server.key -out server.csr -subj "/CN=vincula-up.local/O=VinculaUP Dev/C=AR"
-
-# 3. Firma con SAN
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 825 -sha256 \
-  -extfile <(printf "subjectAltName=DNS:vincula-up.local,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth")
+bash scripts/linux-macos/generate-certs.sh
 ```
 
-Después hay que **volver a importar la CA nueva** en los navegadores (usando `scripts/linux-macos/import-ca.sh` o `scripts/windows/import-ca.ps1`). Si tenías
-la anterior instalada, eliminá `VinculaUP-CA` de los almacenes de confianza
-primero.
+El script de despliegue ejecuta ese generador si faltan los certificados. La
+generación **no importa la CA** ni cambia la configuración de confianza del
+equipo. En Windows, generá los mismos archivos con OpenSSL antes de ejecutar
+Compose; también podés usar el script desde WSL o Git Bash.
+
+La importación es un paso opcional y explícito, solo si querés confiar en la CA
+en tu equipo: `bash scripts/linux-macos/import-ca.sh` en Linux/macOS o
+`powershell -ExecutionPolicy Bypass -File .\scripts\windows\import-ca.ps1` en
+Windows. El importador Linux modifica el store del sistema, Chromium/Chrome y
+los perfiles de Firefox encontrados; cerrá y volvé a abrir el navegador después.
+
+**Importante:** una clave de CA anterior estuvo versionada. Generar certificados
+nuevos no elimina esa clave de commits históricos ni de otros clones. Antes de
+confiar en la nueva CA, quitá la CA anterior (`VinculaUP-CA`) de los almacenes
+locales; para borrar la clave expuesta del historial remoto hace falta reescribir
+ese historial y coordinar la actualización de los clones.
+
+La app debe abrirse como `https://vincula-up.local`.
 
 ---
 
@@ -453,6 +523,11 @@ cd frontend/vincula-up-web && npm test
 
 Todo el sistema corre de forma homogénea mediante Docker (`docker compose up --build -d`). No se requiere configuración local de bases de datos ni herramientas fuera de Docker.
 
+En una instalación nueva, Keycloak puede tardar un par de minutos en iniciar
+Quarkus y preparar el esquema de PostgreSQL. El healthcheck contempla ese
+arranque en frío; si Compose ya informó que Keycloak está healthy y otros
+servicios quedaron sin iniciar, ejecutá nuevamente `docker compose up -d`.
+
 ### Comandos de uso diario
 
 ```bash
@@ -472,6 +547,12 @@ Con la misma actualización, las fotos dejaron de servirse como archivos públic
 en `/fotos/` y ahora pasan por `GET /api/usuarios/{id}/foto`, que exige sesión. Si
 venís de una versión anterior, cerrá sesión o recargá la página: si no, el perfil
 guardado en el navegador sigue esperando la foto por la URL vieja.
+
+El BFF es el único componente que escribe y lee los binarios del volumen
+`fotos_data`; `ms-usuarios` y `ms-profesionales` almacenan solo la clave del
+archivo. El volumen local está pensado para una instancia y no comparte datos
+entre hosts. Para ejecutar varias réplicas hay que cambiar el adaptador de
+almacenamiento por uno compartido (por ejemplo S3/MinIO) y definir respaldos.
 
 También se agregaron las columnas `terminos_version` y `terminos_aceptado_en`. Se
 crean solas por el `ddl-auto`, y las cuentas que ya existían quedan con la
@@ -507,6 +588,10 @@ y muestra el modal si difieren.
 **Si se edita el texto, hay que subir la versión.** Está en `VERSION_TERMINOS`
 (`frontend/vincula-up-web/src/app/legal/terminos/terminos.ts`). Si el texto
 cambia y la versión no, el sistema no vuelve a pedir la aceptación.
+
+Los diálogos de la aplicación comparten tamaño adaptable, superficie y paleta.
+Cuando ofrecen dos acciones, el botón secundario queda a la izquierda y el de
+confirmación a la derecha; en móvil ambos ocupan el mismo ancho.
 
 > Los términos son un documento de proyecto educativo. Antes de una salida real
 > conviene que los revise alguien del proyecto. Contacto:

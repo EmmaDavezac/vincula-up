@@ -3,7 +3,7 @@
 		<div class="footer-grid">
 			<div>
 				<div class="footer-brand">
-					<span class="footer-brand__mark" aria-hidden="true">V</span>
+					<img class="footer-brand__mark" src="/favicon.svg" alt="" aria-hidden="true" />
 					<span class="footer-brand__name">Vincula-UP</span>
 				</div>
 				<p class="footer-lead">Una red técnica con respaldo universitario para conectar necesidades reales con oficios confiables.</p>
@@ -14,7 +14,9 @@
 				<nav class="footer-links" aria-label="Ayuda y contacto">
 					<a class="footer-link" href="mailto:vinculaup@gmail.com">Contacto</a>
 					<a class="footer-link" routerLink="/preguntas-frecuentes">Preguntas frecuentes</a>
-					<a class="footer-link" routerLink="/ingresar">Ingresar</a>
+					@if (!auth.isAuthenticated()) {
+						<a class="footer-link" routerLink="/ingresar">Ingresar</a>
+					}
 				</nav>
 			</div>
 

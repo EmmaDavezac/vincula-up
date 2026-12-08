@@ -4,6 +4,8 @@ import { Router, RouterLink } from '@angular/router';
 import { catchError, map, of } from 'rxjs';
 import { AdminSpecialty } from '../../core/models/admin';
 import { ApiService } from '../../core/services/api.service';
+import { OperationFeedbackService } from '../../core/services/operation-feedback.service';
+import { VuConfirm } from '../../shared/confirm/confirm';
 
 /**
  * Alta de un profesional, en su propia pantalla.
@@ -16,18 +18,22 @@ import { ApiService } from '../../core/services/api.service';
  */
 @Component({
 	selector: 'app-admin-professional-new',
-	imports: [FormsModule, RouterLink],
+	imports: [FormsModule, RouterLink, VuConfirm],
 	templateUrl: './admin-professional-new.html',
 	styleUrl: './admin-professional-new.css',
 })
 export class AdminProfessionalNew {
 	private readonly api = inject(ApiService);
 	private readonly router = inject(Router);
+	private readonly operationFeedback = inject(OperationFeedbackService);
 
 	readonly specialties = signal<AdminSpecialty[]>([]);
 	readonly loadingSpecialties = signal(true);
 	readonly submitting = signal(false);
 	readonly error = signal('');
+	readonly confirmandoSalida = signal(false);
+	private resolverSalida?: (salir: boolean) => void;
+	private guardado = false;
 
 	/**
 	 * Datos del alta. El `especialidadIds` va aparte porque las casillas se
@@ -66,6 +72,36 @@ export class AdminProfessionalNew {
 			: [...this.form.especialidadIds, id];
 	}
 
+	confirmarSalidaPendiente(): boolean | Promise<boolean> {
+		if (this.guardado || !this.hayCambiosPendientes()) return true;
+		if (this.submitting()) {
+			this.error.set('Esperá a que termine el registro antes de cambiar de sección.');
+			return false;
+		}
+		return new Promise((resolve) => {
+			this.resolverSalida = resolve;
+			this.confirmandoSalida.set(true);
+		});
+	}
+
+	resolverConfirmacionSalida(salir: boolean): void {
+		const resolver = this.resolverSalida;
+		this.resolverSalida = undefined;
+		this.confirmandoSalida.set(false);
+		resolver?.(salir);
+	}
+
+	private hayCambiosPendientes(): boolean {
+		return Boolean(
+			this.form.nombre.trim() ||
+			this.form.apellido.trim() ||
+			this.form.email.trim() ||
+			this.form.telefono.trim() ||
+			this.form.legajo.trim() ||
+			this.form.especialidadIds.length,
+		);
+	}
+
 	/**
 	 * Valida antes de llamar al backend. El email se chequea con una expresión
 	 * simple a propósito: la regla que importa es "es un email con forma de email",
@@ -96,14 +132,18 @@ export class AdminProfessionalNew {
 
 		// Un solo endpoint: el backend crea la cuenta con contraseña temporal, el
 		// perfil pendiente de activación y manda el acceso; devuelve si el correo salió.
-		this.api.createProfessionalInvite({
+		this.operationFeedback.track(
+			'Creando el perfil del profesional…',
+			this.api.createProfessionalInvite({
 			nombre: this.form.nombre.trim(),
 			apellido: this.form.apellido.trim(),
 			email,
 			telefono: this.form.telefono.trim(),
 			legajo: this.form.legajo.trim(),
 			especialidadIds: [...this.form.especialidadIds],
-		}).pipe(
+			}),
+			'Estamos registrando sus datos y preparando la invitación.',
+		).pipe(
 			catchError((err) => {
 				this.submitting.set(false);
 				this.error.set(this.api.describeError(err, 'No se pudo registrar el profesional.'));
@@ -112,6 +152,7 @@ export class AdminProfessionalNew {
 		).subscribe((resultado) => {
 			this.submitting.set(false);
 			if (!resultado) return;
+			this.guardado = true;
 			// El mensaje lo redacta `mensajeDeAlta`: hay que distinguir "quedó
 			// guardado" de "quedó guardado y avisado", porque si el correo no sale el
 			// administrador tiene que enterarse por otro medio.

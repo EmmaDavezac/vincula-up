@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
@@ -85,7 +86,7 @@ public class ApiController {
         keycloakAdmin.promoverAProfesional(authenticatedSubject());
     }
 
-    /** Las cuentas baneadas no pueden operar: corta cualquier llamada autenticada. */
+    /** Las cuentas suspendidas no pueden operar: corta cualquier llamada autenticada. */
     private JsonNode requireActive(JsonNode user) {
         if (user != null && "SUSPENDIDO".equalsIgnoreCase(user.path("estado").asText(""))) {
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -194,7 +195,30 @@ public class ApiController {
     public JsonNode listarProfesionales(
             @RequestParam(required = false) String estado,
             @RequestParam(required = false) Boolean todos) {
-        return enriquecerConUsuarios(gateway.listarProfesionales(estado, todos));
+        boolean incluirPendientes = Boolean.TRUE.equals(todos);
+        if (incluirPendientes && !"ADMIN".equals(authenticatedRole())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Solo administración puede consultar profesionales pendientes de términos");
+        }
+        JsonNode listado = gateway.listarProfesionales(estado, incluirPendientes ? true : null);
+        return filtrarPorAceptacionDeTerminos(enriquecerConUsuarios(listado), incluirPendientes);
+    }
+
+    private JsonNode filtrarPorAceptacionDeTerminos(JsonNode profesionales, boolean incluirPendientes) {
+        if (profesionales == null || !profesionales.isArray()) {
+            return profesionales;
+        }
+        var visibles = tools.jackson.databind.json.JsonMapper.builder().build().createArrayNode();
+        for (JsonNode profesional : profesionales) {
+            boolean aceptoTerminos = profesional.path("terminosAceptado").asBoolean(false);
+            if (profesional instanceof ObjectNode object) {
+                object.remove("terminosAceptado");
+            }
+            if (incluirPendientes || aceptoTerminos) {
+                visibles.add(profesional);
+            }
+        }
+        return visibles;
     }
 
     /**
@@ -233,9 +257,42 @@ public class ApiController {
             } catch (RuntimeException ignored) {
                 // usuarioId inválido: se conserva el nodo original.
             }
-            enriquecidos.add(conReputacion(enriquecerConUsuario(profesional, usuario), reputaciones));
+            JsonNode enriquecido = enriquecerConUsuario(profesional, usuario);
+            if (enriquecido instanceof ObjectNode object) {
+                object.put("terminosAceptado", usuario != null && usuario.path("terminosAceptado").asBoolean(false));
+            }
+            enriquecidos.add(conReputacion(enriquecido, reputaciones));
         }
         return enriquecidos;
+    }
+
+    private void exigirAceptacionDeTerminosProfesional(JsonNode solicitud) {
+        UUID identidadProfesional;
+        try {
+            identidadProfesional = UUID.fromString(solicitud.path("profesionalId").asText(""));
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El profesional seleccionado no es válido");
+        }
+
+        JsonNode perfil = gateway.buscarProfesionalPorIdOUsuario(identidadProfesional);
+        if (perfil != null && perfil.isArray()) {
+            perfil = perfil.isEmpty() ? null : perfil.get(0);
+        }
+        if (perfil == null || !perfil.hasNonNull("usuarioId")) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El profesional seleccionado no está disponible");
+        }
+
+        UUID usuarioId;
+        try {
+            usuarioId = UUID.fromString(perfil.get("usuarioId").asText());
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la cuenta del profesional");
+        }
+        JsonNode usuario = gateway.buscarUsuarioPorIdOKeycloakId(usuarioId);
+        if (usuario == null || !usuario.path("terminosAceptado").asBoolean(false)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El profesional todavía no aceptó los términos de uso y no está disponible para recibir solicitudes");
+        }
     }
 
     /**
@@ -728,11 +785,11 @@ public class ApiController {
         return "";
     }
 
-    /** Baneo de una cuenta (clientes incluidos) por incumplimiento de normas. */
+    /** Suspensión administrativa reversible de una cuenta. */
     @PatchMapping("/usuarios/{id}/suspender")
     public JsonNode suspenderUsuario(@PathVariable UUID id) { return gateway.suspenderUsuario(id); }
 
-    /** Levanta el baneo y devuelve la cuenta a ACTIVO. */
+    /** Levanta la suspensión y devuelve la cuenta a ACTIVO. */
     @PatchMapping("/usuarios/{id}/reactivar")
     public JsonNode reactivarUsuario(@PathVariable UUID id) { return gateway.reactivarUsuario(id); }
 
@@ -822,6 +879,7 @@ public class ApiController {
     @ResponseStatus(HttpStatus.CREATED)
     public JsonNode crearSolicitud(@RequestBody JsonNode body) {
         JsonNode user = authenticatedUser();
+        exigirAceptacionDeTerminosProfesional(body);
         JsonNode creada = gateway.crearSolicitud(identityBody(body, user, "clienteId"));
         notificarCambioSolicitud(creada, "CLIENTE", null);
         return creada;
@@ -949,7 +1007,25 @@ public class ApiController {
         return actualizada;
     }
 
-    /** Cualquiera de los dos lados puede dar el turno por terminado. */
+    @PatchMapping("/solicitudes/{id}/en-camino")
+    public JsonNode marcarEnCamino(@PathVariable UUID id, @RequestBody JsonNode body) {
+        JsonNode user = authenticatedUser();
+        professionalProfile(user, true);
+        JsonNode actualizada = gateway.marcarSolicitudEnCamino(id, actorIdentityBody(body, user));
+        notificarCambioSolicitud(actualizada, "PROFESIONAL", null);
+        return actualizada;
+    }
+
+    @PatchMapping("/solicitudes/{id}/trabajo-realizado")
+    public JsonNode marcarTrabajoRealizado(@PathVariable UUID id, @RequestBody JsonNode body) {
+        JsonNode user = authenticatedUser();
+        professionalProfile(user, true);
+        JsonNode actualizada = gateway.marcarTrabajoRealizado(id, actorIdentityBody(body, user));
+        notificarCambioSolicitud(actualizada, "PROFESIONAL", null);
+        return actualizada;
+    }
+
+    /** El cliente confirma que el profesional marcó el trabajo como realizado. */
     @PatchMapping("/solicitudes/{id}/completar")
     public JsonNode completar(@PathVariable UUID id, @RequestBody JsonNode body) {
         JsonNode user = authenticatedUser();
@@ -999,10 +1075,13 @@ public class ApiController {
             }
 
             JsonNode destinatario;
+            UUID pushDestinatarioId = destinatarioId;
             if (esProfesional) {
                 JsonNode perfil = gateway.buscarProfesionalPorIdOUsuario(destinatarioId);
-                UUID usuarioId = perfil == null ? null : uuidOrNull(perfil.path("usuarioId").asText(null));
+                JsonNode perfilObjeto = primerProfesional(perfil);
+                UUID usuarioId = perfilObjeto == null ? null : uuidOrNull(perfilObjeto.path("usuarioId").asText(null));
                 destinatario = usuarioId == null ? null : gateway.buscarUsuarioPorIdOKeycloakId(usuarioId);
+                pushDestinatarioId = usuarioId;
             } else {
                 destinatario = gateway.buscarUsuarioPorIdOKeycloakId(destinatarioId);
             }
@@ -1013,7 +1092,7 @@ public class ApiController {
             String nombre = (destinatario.path("nombre").asText("") + " "
                     + destinatario.path("apellido").asText("")).trim();
                 try {
-                notificarPushSolicitud(destinatarioId, nombre, estado, solicitud);
+                notificarPushSolicitud(pushDestinatarioId, nombre, estado, solicitud);
                 } catch (RuntimeException pushException) {
                 org.slf4j.LoggerFactory.getLogger(ApiController.class)
                     .warn("No se pudo enviar Web Push para solicitud {}: {}",
@@ -1028,6 +1107,16 @@ public class ApiController {
         }
     }
 
+    private JsonNode primerProfesional(JsonNode perfiles) {
+        if (perfiles == null) {
+            return null;
+        }
+        if (perfiles.isArray()) {
+            return perfiles.isEmpty() ? null : perfiles.get(0);
+        }
+        return perfiles.isObject() ? perfiles : null;
+    }
+
     private void notificarPushSolicitud(UUID destinatarioId, String nombre, String estado, JsonNode solicitud) {
         String title;
         String detail;
@@ -1039,6 +1128,14 @@ public class ApiController {
             case "ACEPTADA" -> {
                 title = "Solicitud aceptada";
                 detail = "Tu solicitud fue aceptada.";
+            }
+            case "EN_CAMINO" -> {
+                title = "Profesional en camino";
+                detail = "El profesional inició el viaje hacia el domicilio.";
+            }
+            case "TRABAJO_REALIZADO" -> {
+                title = "Trabajo realizado";
+                detail = "El profesional marcó el trabajo como realizado. Revisalo para confirmar la finalización.";
             }
             case "RECHAZADA" -> {
                 title = "Solicitud rechazada";
@@ -1057,6 +1154,10 @@ public class ApiController {
                 detail = "El profesional no respondió a tiempo. Podés solicitar a otro profesional.";
             }
             default -> { return; }
+        }
+        if (("RECHAZADA".equalsIgnoreCase(estado) || "CANCELADA".equalsIgnoreCase(estado))
+                && !solicitud.path("motivoCancelacion").asText("").isBlank()) {
+            detail += " Motivo: " + solicitud.path("motivoCancelacion").asText("").trim();
         }
         String especialidad = solicitud.path("especialidadNombre").asText("");
         String body = especialidad.isBlank() ? detail : especialidad + ": " + detail;
