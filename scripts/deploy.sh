@@ -2,13 +2,10 @@
 
 set -euo pipefail
 
-# Detect OS for CA import
-if [[ "$OSTYPE" == "linux-gnu"* || "$OSTYPE" == "darwin"* ]]; then
-  echo "Importando certificado de autoridad (CA) para Linux/macOS..."
-  bash scripts/linux-macos/import-ca.sh
-else
-  echo "Importación de CA no implementada para este SO. Continuando sin importar..."
-fi
+# Generar certificados TLS locales si todavía no existen. La CA no se importa
+# automáticamente en ningún almacén de confianza.
+echo "Comprobando certificados TLS locales..."
+bash scripts/linux-macos/generate-certs.sh
 
 # Generar .env si no existe
 if [[ ! -f .env ]]; then

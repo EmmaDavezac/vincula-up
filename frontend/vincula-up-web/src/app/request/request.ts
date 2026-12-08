@@ -111,6 +111,7 @@ readonly filteredSpecialties = computed(() => {
   readonly geolocationPermission = signal<PermissionState | 'unknown'>('unknown');
 
   private suggestionTimer: ReturnType<typeof setTimeout> | null = null;
+  private automaticLocationAttempted = false;
 
   readonly address = signal('');
   readonly gpsPosition = signal<GpsPosition | null>(null);

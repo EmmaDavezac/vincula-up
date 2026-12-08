@@ -55,9 +55,10 @@ ejemplo, S3 o MinIO).
 ## Deploy local desde cero
 
 La configuración del realm de Keycloak se aplica automáticamente al levantar
-Docker. Para el entorno local solo hay que preparar el host y confiar en la CA
-de desarrollo; `.env` es opcional si se usan los valores de demo. Después, un
-único comando construye y arranca todo el stack.
+Docker. Para el entorno local hay que preparar el host y generar certificados
+TLS; confiar en la CA es opcional y siempre manual. `.env` también es opcional
+si se usan los valores de demo. Después, un único comando construye y arranca el
+stack.
 
 ### 1. Requisitos
 
@@ -81,16 +82,27 @@ echo "127.0.0.1 vincula-up.local" | sudo tee -a /etc/hosts
 Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "127.0.0.1 vincula-up.local"
 ```
 
-El repositorio trae una CA de desarrollo (`nginx/certs/ca.crt`). Instalala asi:
+Los certificados TLS se generan localmente y no se versionan. En Linux/macOS,
+generá la CA y el certificado del servidor antes de levantar Compose:
+
+```bash
+bash scripts/linux-macos/generate-certs.sh
+```
+
+`./scripts/deploy.sh` también los genera si faltan. Esto **no instala ni confía
+automáticamente** en la CA. Solo si decidís confiar en ella en tu equipo,
+ejecutá explícitamente el importador:
 
 **Linux:** `bash scripts/linux-macos/import-ca.sh`
 **Windows:** `powershell -ExecutionPolicy Bypass -File .\scripts\windows\import-ca.ps1`
 
-En Linux, el script instala la CA tanto en el store del sistema como en la base
-NSS que usa Chromium/Chrome. Al terminar, cerrá todas las ventanas del navegador
-y volvé a abrirlo para que recargue los certificados.
+En Linux, el importador instala la CA en el store del sistema y la base NSS de
+Chromium/Chrome y Firefox. Reiniciá el navegador después de importarla.
 
-> Importa siempre `ca.crt` (la CA), nunca `server.crt`.
+> Importá únicamente la CA local (`ca.crt`), nunca `server.crt`. Antes de confiar
+> en la nueva CA, eliminá de los almacenes cualquier `VinculaUP-CA` anterior.
+> Una clave de CA previa estuvo en el historial Git; borrar los archivos de la
+> versión actual no la elimina de clones ni del historial remoto.
 
 ### 3. Configuración opcional
 
@@ -112,23 +124,26 @@ Copy-Item .env.example .env
 ### 4. Levantar la aplicación
 
 ```bash
-# Despliegue rápido (importa CA, crea .env, levanta stack y bootstrap Keycloak)
-./scripts/deploy.sh  # script que importa CA, crea .env, levanta el stack y bootstrap Keycloak en un solo paso
+# Despliegue rápido (genera TLS local, crea .env, levanta stack y bootstrap Keycloak)
+./scripts/deploy.sh
 ```
 
 #### Opción 1: Despliegue totalmente automatizado
 ```bash
-# Importa CA, crea .env, levanta stack y bootstrap Keycloak
-./scripts/deploy.sh  # script que importa CA, crea .env, levanta el stack y bootstrap Keycloak en un solo paso
+# Genera TLS local si falta, crea .env, levanta stack y bootstrap Keycloak
+./scripts/deploy.sh
 ```
 
 #### Opción 2: Despliegue manual (pasos por separado)
 ```bash
-# Importar la CA (Linux/macOS)
-bash scripts/linux-macos/import-ca.sh
+# Generar certificados TLS locales (Linux/macOS; no importa la CA)
+bash scripts/linux-macos/generate-certs.sh
 
 # Crear .env si no existe (usar la plantilla)
 cp .env.example .env   # o ajusta según necesites
+
+# Importar la CA solo si decidís confiar en ella (opcional, Linux/macOS)
+# bash scripts/linux-macos/import-ca.sh
 
 # Levantar el stack (rebuild)
 docker compose up --build -d

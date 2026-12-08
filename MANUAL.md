@@ -449,37 +449,31 @@ antes de dejar el BFF disponible. El bootstrap manual no forma parte del flujo n
 
 ## Certificados TLS
 
-`nginx/certs/` contiene una **CA de desarrollo auto-firmada** y un certificado
-de servidor válido hasta **diciembre de 2028**. Los certificados fueron generados
-directamente con **OpenSSL**.
-
-Si necesitaras regenerarlos (por vencimiento o para una CA propia), se ejecutan
-los siguientes comandos OpenSSL estándar dentro de `nginx/certs/`:
+Los certificados TLS se generan en cada equipo dentro de `nginx/certs/` y esa
+carpeta está excluida de Git y del contexto de build de Docker. En Linux/macOS:
 
 ```bash
-# 1. CA
-openssl genrsa -out ca.key 2048
-openssl req -x509 -new -nodes -key ca.key -sha256 -days 825 -out ca.crt -subj "/CN=VinculaUP-CA" \
-  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
-
-# 2. Servidor
-openssl genrsa -out server.key 2048
-openssl req -new -key server.key -out server.csr -subj "/CN=vincula-up.local/O=VinculaUP Dev/C=AR"
-
-# 3. Firma con SAN
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 825 -sha256 \
-  -extfile <(printf "subjectAltName=DNS:vincula-up.local,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth")
+bash scripts/linux-macos/generate-certs.sh
 ```
 
-Después hay que **volver a importar la CA nueva** en los navegadores (usando `scripts/linux-macos/import-ca.sh` o `scripts/windows/import-ca.ps1`). Si tenías
-la anterior instalada, eliminá `VinculaUP-CA` de los almacenes de confianza
-primero.
+El script de despliegue ejecuta ese generador si faltan los certificados. La
+generación **no importa la CA** ni cambia la configuración de confianza del
+equipo. En Windows, generá los mismos archivos con OpenSSL antes de ejecutar
+Compose; también podés usar el script desde WSL o Git Bash.
 
-En Linux, `import-ca.sh` importa la CA en el store del sistema y en la base NSS
-de Chromium/Chrome (`~/.pki/nssdb`), además de los perfiles de Firefox que
-encuentre. Si Chromium sigue mostrando «No seguro», ejecutá el script desde la
-raíz del repositorio y cerrá todas las ventanas del navegador antes de abrirlo
-otra vez. La app debe abrirse como `https://vincula-up.local`.
+La importación es un paso opcional y explícito, solo si querés confiar en la CA
+en tu equipo: `bash scripts/linux-macos/import-ca.sh` en Linux/macOS o
+`powershell -ExecutionPolicy Bypass -File .\scripts\windows\import-ca.ps1` en
+Windows. El importador Linux modifica el store del sistema, Chromium/Chrome y
+los perfiles de Firefox encontrados; cerrá y volvé a abrir el navegador después.
+
+**Importante:** una clave de CA anterior estuvo versionada. Generar certificados
+nuevos no elimina esa clave de commits históricos ni de otros clones. Antes de
+confiar en la nueva CA, quitá la CA anterior (`VinculaUP-CA`) de los almacenes
+locales; para borrar la clave expuesta del historial remoto hace falta reescribir
+ese historial y coordinar la actualización de los clones.
+
+La app debe abrirse como `https://vincula-up.local`.
 
 ---
 

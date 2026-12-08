@@ -1147,21 +1147,7 @@ Configuradas en el archivo `.env` en la raíz del repositorio (ignorado en git; 
   - `client_max_body_size 3m;` (3 MB otorga margen de seguridad sobre el límite de 2 MB del BFF para fotos de perfil multipart).
   - `proxy_buffer_size 128k`, `proxy_buffers 4 256k`, `proxy_busy_buffers_size 256k` (soporte para cabeceras y tokens JWT voluminosos).
   - `resolver 127.0.0.11 valid=10s` (resolución dinámica de contenedores Docker).
-- **Certificados y CA:** CA de desarrollo en `nginx/certs/ca.crt` y certificado del servidor `server.crt` con SAN para `vincula-up.local`, `localhost` y `127.0.0.1`. Fueron creados directamente mediante **OpenSSL**:
-  ```bash
-  # 1. Autoridad Certificadora (CA):
-  openssl genrsa -out ca.key 2048
-  openssl req -x509 -new -nodes -key ca.key -sha256 -days 825 -out ca.crt -subj "/CN=VinculaUP-CA" \
-    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
-
-  # 2. Clave y CSR del servidor:
-  openssl genrsa -out server.key 2048
-  openssl req -new -key server.key -out server.csr -subj "/CN=vincula-up.local/O=VinculaUP Dev/C=AR"
-
-  # 3. Certificado firmado con SAN (Subject Alternative Names):
-  openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 825 -sha256 \
-    -extfile <(printf "subjectAltName=DNS:vincula-up.local,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth")
-  ```
+- **Certificados y CA:** `scripts/linux-macos/generate-certs.sh` genera localmente `ca.crt` y `server.crt` con SAN para `vincula-up.local`, `localhost` y `127.0.0.1`; el despliegue lo ejecuta si faltan. `nginx/certs/` está excluida de Git y del contexto Docker, y Nginx recibe los certificados únicamente mediante bind-mount. La CA nunca se importa automáticamente; la instalación en el equipo es opcional y manual con los scripts `import-ca` correspondientes. Una CA previa estuvo versionada, por lo que eliminarla de la versión actual no limpia el historial Git ni los clones existentes.
 
 ---
 
@@ -1170,6 +1156,7 @@ Configuradas en el archivo `.env` en la raíz del repositorio (ignorado en git; 
 | Función | Linux / macOS | Windows |
 |---|---|---|
 | **Despliegue automatizado completo** | `./scripts/deploy.sh` | — |
+| **Generación local de certificados TLS** | `bash scripts/linux-macos/generate-certs.sh` (también se ejecuta al desplegar si faltan) | OpenSSL desde WSL o Git Bash antes de Compose |
 | **Bootstrap del realm de Keycloak** | `./scripts/linux-macos/keycloak-bootstrap.sh` | `.\scripts\windows\keycloak-bootstrap.ps1` |
 | **Instalación de la CA en navegadores y sistema**| `bash scripts/linux-macos/import-ca.sh` (store del sistema, NSS de Chromium/Chrome y perfiles de Firefox) | `.\scripts\windows\import-ca.ps1` |
 
