@@ -1591,3 +1591,9 @@
 - **Archivos modificados:** `frontend/vincula-up-web/src/app/shared/navbar/navbar.html`, `frontend/vincula-up-web/src/app/shared/navbar/navbar.ts`, `frontend/vincula-up-web/src/app/shared/navbar/navbar.css`, `frontend/vincula-up-web/src/app/request/request.html`, `frontend/vincula-up-web/src/app/request/request.css`, `README.md`, `MANUAL.md`, `ESPECIFICACION.md`, `GUÍA-VISUAL.md`, `MVP Grupo 8- DACS.md` y `WALKTHROUGH.md`.
 - **Verificación:** `npm --prefix frontend/vincula-up-web run build` y `git diff --check` exitosos.
 - **Especificación:** Sin cambios en rutas, endpoints, contratos de API ni modelos de datos. Se documentó la identidad compacta de la navbar y el indicador único de carga.
+
+### [2026-12-08] - fix: generar certificados TLS localmente
+- **Objetivo:** Evitar versionar claves TLS y eliminar la instalación automática de una CA de desarrollo en el equipo.
+- **Cambios realizados:** `deploy.sh` genera certificados locales si faltan, sin importar la CA; `nginx/certs/` queda ignorada por Git y Docker y los certificados anteriores se retiran del árbol actual. Nginx usa los archivos solo mediante bind-mount. README, manual y especificación indican que importar la CA es una decisión manual y advierten que la CA previa permanece en el historial Git.
+- **Archivos modificados:** `.gitignore`, `.dockerignore`, `nginx/Dockerfile`, `nginx/certs/`, `scripts/deploy.sh`, `scripts/linux-macos/generate-certs.sh`, `README.md`, `MANUAL.md`, `ESPECIFICACION.md` y `WALKTHROUGH.md`.
+- **Verificación:** `bash -n` de los scripts; generación temporal validada con `openssl verify`, comprobación del SAN y permisos de la clave; `git check-ignore --no-index` y `git diff --check`.
